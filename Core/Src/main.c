@@ -18,10 +18,13 @@
 /* USER CODE END Header */
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
-#include "cmsis_os.h"
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
+#include "app_config.h"
+#include "board_led.h"
+#include "channel_output.h"
+#include "test_button.h"
 
 /* USER CODE END Includes */
 
@@ -46,14 +49,6 @@ ADC_HandleTypeDef hadc1;
 SPI_HandleTypeDef hspi1;
 
 UART_HandleTypeDef huart1;
-
-/* Definitions for defaultTask */
-osThreadId_t defaultTaskHandle;
-const osThreadAttr_t defaultTask_attributes = {
-  .name = "defaultTask",
-  .priority = (osPriority_t) osPriorityNormal,
-  .stack_size = 128 * 4
-};
 /* USER CODE BEGIN PV */
 
 /* USER CODE END PV */
@@ -64,7 +59,6 @@ static void MX_GPIO_Init(void);
 static void MX_ADC1_Init(void);
 static void MX_SPI1_Init(void);
 static void MX_USART1_UART_Init(void);
-void StartDefaultTask(void *argument);
 
 /* USER CODE BEGIN PFP */
 
@@ -108,44 +102,12 @@ int main(void)
   MX_SPI1_Init();
   MX_USART1_UART_Init();
   /* USER CODE BEGIN 2 */
+  Outputs_InitSafe();
+  BoardLeds_Init();
+  BoardLeds_StartupBlink();
+  TestButton_Init();
 
   /* USER CODE END 2 */
-
-  /* Init scheduler */
-  osKernelInitialize();
-
-  /* USER CODE BEGIN RTOS_MUTEX */
-  /* add mutexes, ... */
-  /* USER CODE END RTOS_MUTEX */
-
-  /* USER CODE BEGIN RTOS_SEMAPHORES */
-  /* add semaphores, ... */
-  /* USER CODE END RTOS_SEMAPHORES */
-
-  /* USER CODE BEGIN RTOS_TIMERS */
-  /* start timers, add new ones, ... */
-  /* USER CODE END RTOS_TIMERS */
-
-  /* USER CODE BEGIN RTOS_QUEUES */
-  /* add queues, ... */
-  /* USER CODE END RTOS_QUEUES */
-
-  /* Create the thread(s) */
-  /* creation of defaultTask */
-  defaultTaskHandle = osThreadNew(StartDefaultTask, NULL, &defaultTask_attributes);
-
-  /* USER CODE BEGIN RTOS_THREADS */
-  /* add threads, ... */
-  /* USER CODE END RTOS_THREADS */
-
-  /* USER CODE BEGIN RTOS_EVENTS */
-  /* add events, ... */
-  /* USER CODE END RTOS_EVENTS */
-
-  /* Start scheduler */
-  osKernelStart();
-
-  /* We should never get here as control is now taken by the scheduler */
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
@@ -154,6 +116,16 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
+    TestButton_Task();
+    if (TestButton_GetPressedEvent())
+    {
+      if (!Channel_Pulse(LOCK_TEST_CHANNEL, LOCK_PULSE_MS))
+      {
+        Outputs_ForceSafeState();
+        LedError_Set(true);
+      }
+    }
+    HAL_Delay(1U);
   }
   /* USER CODE END 3 */
 }
@@ -363,12 +335,18 @@ static void MX_GPIO_Init(void)
   __HAL_RCC_GPIOA_CLK_ENABLE();
 
   /*Configure GPIO pin Output Level */
-  HAL_GPIO_WritePin(GPIOB, LED_ERROR_Pin|A2_74HC4514_Pin|A3_74HC4514_Pin|EN_74HC4514__2_Pin
+  HAL_GPIO_WritePin(GPIOB, LED_ERROR_Pin|A2_74HC4514_Pin|A3_74HC4514_Pin
                           |TPS1H100_IN___MASTER_SW_EN_Pin|LED_STATUS_Pin, GPIO_PIN_RESET);
 
+  /* Active-low decoder enables must be high before their pins become outputs. */
+  HAL_GPIO_WritePin(GPIOB, EN_74HC4514__2_Pin, GPIO_PIN_SET);
+
   /*Configure GPIO pin Output Level */
-  HAL_GPIO_WritePin(GPIOA, A0_74HC4514_Pin|A1_74HC4514_Pin|TIC12400_EN_WAKE_Pin|EN_74HC4514__1_Pin
+  HAL_GPIO_WritePin(GPIOA, A0_74HC4514_Pin|A1_74HC4514_Pin|TIC12400_EN_WAKE_Pin
                           |TPS1H100_DIAG_EN_Pin, GPIO_PIN_RESET);
+
+  /* Active-low decoder enable must be high before its pin becomes an output. */
+  HAL_GPIO_WritePin(GPIOA, EN_74HC4514__1_Pin, GPIO_PIN_SET);
 
   /*Configure GPIO pins : LED_ERROR_Pin A2_74HC4514_Pin A3_74HC4514_Pin EN_74HC4514__2_Pin
                            TPS1H100_IN___MASTER_SW_EN_Pin LED_STATUS_Pin */
@@ -379,11 +357,17 @@ static void MX_GPIO_Init(void)
   GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
   HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
 
-  /*Configure GPIO pins : DIP_ADDR2_Pin DIP_ADDR3_Pin TEST_N_Pin */
-  GPIO_InitStruct.Pin = DIP_ADDR2_Pin|DIP_ADDR3_Pin|TEST_N_Pin;
+  /*Configure GPIO pins : DIP_ADDR2_Pin DIP_ADDR3_Pin */
+  GPIO_InitStruct.Pin = DIP_ADDR2_Pin|DIP_ADDR3_Pin;
   GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
   GPIO_InitStruct.Pull = GPIO_NOPULL;
   HAL_GPIO_Init(GPIOC, &GPIO_InitStruct);
+
+  /*Configure GPIO pin : TEST_N_Pin */
+  GPIO_InitStruct.Pin = TEST_N_Pin;
+  GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
+  GPIO_InitStruct.Pull = GPIO_PULLUP;
+  HAL_GPIO_Init(TEST_N_GPIO_Port, &GPIO_InitStruct);
 
   /*Configure GPIO pins : A0_74HC4514_Pin A1_74HC4514_Pin TIC12400_EN_WAKE_Pin EN_74HC4514__1_Pin
                            TPS1H100_DIAG_EN_Pin */
@@ -425,24 +409,6 @@ static void MX_GPIO_Init(void)
 
 /* USER CODE END 4 */
 
-/* USER CODE BEGIN Header_StartDefaultTask */
-/**
-  * @brief  Function implementing the defaultTask thread.
-  * @param  argument: Not used
-  * @retval None
-  */
-/* USER CODE END Header_StartDefaultTask */
-void StartDefaultTask(void *argument)
-{
-  /* USER CODE BEGIN 5 */
-  /* Infinite loop */
-  for(;;)
-  {
-    osDelay(1);
-  }
-  /* USER CODE END 5 */
-}
-
 /**
   * @brief  Period elapsed callback in non blocking mode
   * @note   This function is called  when TIM7 interrupt took place, inside
@@ -473,6 +439,7 @@ void Error_Handler(void)
 {
   /* USER CODE BEGIN Error_Handler_Debug */
   /* User can add his own implementation to report the HAL error return state */
+  Outputs_ForceSafeState();
   __disable_irq();
   while (1)
   {

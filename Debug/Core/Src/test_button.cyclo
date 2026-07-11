@@ -1,0 +1,4 @@
+../Core/Src/test_button.c:17:22:TestButton_Read	1
+../Core/Src/test_button.c:22:6:TestButton_Init	1
+../Core/Src/test_button.c:31:6:TestButton_Task	8
+../Core/Src/test_button.c:61:6:TestButton_GetPressedEvent	1

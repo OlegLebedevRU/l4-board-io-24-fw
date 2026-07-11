@@ -1,0 +1,6 @@
+../Core/Src/channel_output.c:9:13:Decoder_SetAddress	1
+../Core/Src/channel_output.c:21:6:Channel_DisableAll	1
+../Core/Src/channel_output.c:28:6:Outputs_ForceSafeState	1
+../Core/Src/channel_output.c:35:6:Outputs_InitSafe	1
+../Core/Src/channel_output.c:41:6:Channel_Select	4
+../Core/Src/channel_output.c:71:6:Channel_Pulse	3

@@ -1,0 +1,4 @@
+../Core/Src/main.c:423:6:HAL_TIM_PeriodElapsedCallback	8	static
+../Core/Src/main.c:441:6:Error_Handler	8	static,ignoring_inline_asm
+../Core/Src/main.c:140:6:SystemClock_Config	80	static
+../Core/Src/main.c:76:5:main	56	static
