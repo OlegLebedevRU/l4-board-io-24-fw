@@ -1,0 +1,12 @@
+../Core/Src/current_sense.c:37:17:Raw_ToMilliAmps	24	static
+../Core/Src/current_sense.c:53:13:Adc_ReadRawBlocking	16	static
+../Core/Src/current_sense.c:75:6:CurrentSense_Init	8	static
+../Core/Src/current_sense.c:97:6:CurrentSense_DiagEnable	8	static
+../Core/Src/current_sense.c:103:6:CurrentSense_DiagDisable	8	static
+../Core/Src/current_sense.c:109:6:CurrentSense_BeginPulse	8	static
+../Core/Src/current_sense.c:120:6:CurrentSense_Sample	40	static
+../Core/Src/current_sense.c:157:17:IntegerSqrt	32	static
+../Core/Src/current_sense.c:174:6:CurrentSense_EndPulse	64	static
+../Core/Src/current_sense.c:204:10:CurrentSense_GetInstantMa	16	static
+../Core/Src/current_sense.c:219:6:CurrentSense_GetLastPulseStats	16	static
+../Core/Src/current_sense.c:228:6:CurrentSense_LastPulseWasFaultLevel	8	static

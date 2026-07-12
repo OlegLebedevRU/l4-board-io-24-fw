@@ -1,0 +1,3 @@
+../Core/Src/reset_reason.c:7:6:ResetReason_Capture	16	static
+../Core/Src/reset_reason.c:55:9:ResetReason_Get	8	static
+../Core/Src/reset_reason.c:60:6:ResetReason_WasWatchdog	8	static

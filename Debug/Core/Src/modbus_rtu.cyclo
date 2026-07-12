@@ -1,0 +1,8 @@
+../Core/Src/modbus_rtu.c:12:17:Modbus_Read16	1
+../Core/Src/modbus_rtu.c:17:13:Modbus_Write16	1
+../Core/Src/modbus_rtu.c:24:17:Modbus_Finalize	1
+../Core/Src/modbus_rtu.c:32:17:Modbus_BuildException	1
+../Core/Src/modbus_rtu.c:41:17:Modbus_HandleRead	7
+../Core/Src/modbus_rtu.c:85:17:Modbus_HandleWriteSingle	4
+../Core/Src/modbus_rtu.c:118:17:Modbus_HandleWriteMultiple	9
+../Core/Src/modbus_rtu.c:167:10:Modbus_ProcessFrame	15
