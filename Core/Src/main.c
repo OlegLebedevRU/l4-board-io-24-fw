@@ -23,8 +23,18 @@
 /* USER CODE BEGIN Includes */
 #include "app_config.h"
 #include "board_led.h"
+#include "channel_diagnostics.h"
 #include "channel_output.h"
+#include "config_store.h"
+#include "current_sense.h"
+#include "di_service.h"
+#include "dip_address.h"
+#include "reset_reason.h"
+#include "modbus_device.h"
+#include "rs485_transport.h"
 #include "test_button.h"
+#include "tic10x24.h"
+#include "watchdog.h"
 
 /* USER CODE END Includes */
 
@@ -50,7 +60,7 @@ SPI_HandleTypeDef hspi1;
 
 UART_HandleTypeDef huart1;
 /* USER CODE BEGIN PV */
-
+TIM_HandleTypeDef htim16;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -61,7 +71,7 @@ static void MX_SPI1_Init(void);
 static void MX_USART1_UART_Init(void);
 
 /* USER CODE BEGIN PFP */
-
+static void MX_TIM16_Init(void);
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
@@ -86,7 +96,7 @@ int main(void)
   HAL_Init();
 
   /* USER CODE BEGIN Init */
-
+  ResetReason_Capture();
   /* USER CODE END Init */
 
   /* Configure the system clock */
@@ -102,10 +112,80 @@ int main(void)
   MX_SPI1_Init();
   MX_USART1_UART_Init();
   /* USER CODE BEGIN 2 */
+  MX_TIM16_Init();
+  /* ADC calibration only; does not touch DIAG_EN or any power GPIO
+   * (plan Этап 15 / PR11). Safe to run before the safe-state is latched. */
+  CurrentSense_Init();
   Outputs_InitSafe();
   BoardLeds_Init();
   BoardLeds_StartupBlink();
   TestButton_Init();
+
+  /* PB3 is controlled only by USART1 hardware DE. The transport owns UART
+   * buffering and frame boundaries; the Modbus device consumes complete frames. */
+  if (Rs485Transport_Init(&huart1) != RS485_TRANSPORT_OK)
+  {
+    LedError_Set(true);
+  }
+
+  /* Latch the node address once, after safe-state, before the runtime loop. */
+  DipAddress_Init();
+
+  /*
+   * Load the versioned configuration record (plan Этап 17 / PR13). Runs
+   * synchronously before ModbusDevice_Init() (which seeds its default/max
+   * pulse registers from it) and before the runtime loop, so no channel
+   * pulse can ever start before configuration validation has completed.
+   * Falls back to compile-time safe defaults on any corruption/erased flash.
+   */
+  Config_Init();
+
+  /* Minimal Modbus RTU slave bound to this node's DIP address (PR10). The
+   * parser only forwards validated requests to the channel service; it never
+   * drives power GPIO directly. */
+  ModbusDevice_Init(DipAddress_GetNodeAddress());
+
+  /* Initialise the TIC input-monitor event capture (INT_N), then bring the
+   * device up per the datasheet contract. A configuration failure (device not
+   * present / no answer) is surfaced on the error LED but must not block the
+   * safety-critical power path, so we continue into the runtime loop. */
+  Tic_Init();
+  if (Tic_Configure() != TIC_OK)
+  {
+    LedError_Set(true);
+  }
+
+  /* Build the debounced DI model on top of the TIC. Take one full snapshot so
+   * the event-based model starts from a known-good baseline; if the device is
+   * not configured the inputs stay marked untrusted until recovery. */
+  DiService_Init();
+  if (Tic_IsConfigured())
+  {
+    uint32_t tic_inputs = 0U;
+    if (Tic_ReadInputs(&tic_inputs) == TIC_OK)
+    {
+      DiService_ApplySnapshot(tic_inputs, HAL_GetTick());
+    }
+    else
+    {
+      DiService_SetInvalid();
+    }
+  }
+
+  /* A watchdog reset means the previous run hung: make it observable and
+   * ensure we resume only from the safe state (never resume a pulse). */
+  if (ResetReason_WasWatchdog())
+  {
+    LedError_Set(true);
+  }
+
+  /* Channel power-line diagnostics (PR12): a pure add-on state machine that
+   * only ever issues short Channel_Start() pulses through the existing
+   * safety-checked service; nothing above depends on it being ready earlier. */
+  Diagnostics_Init();
+
+  /* Start the independent watchdog only after safe-state is established. */
+  Watchdog_Init();
 
   /* USER CODE END 2 */
 
@@ -117,14 +197,84 @@ int main(void)
 
     /* USER CODE BEGIN 3 */
     TestButton_Task();
+    Channel_Task();
+
+    /* Non-blocking diagnostic pulse/sweep/calibration sequencing (PR12).
+     * Only ever drives the channel service through Channel_Start(); never
+     * touches power GPIO directly. */
+    Diagnostics_Task();
+
+    /* Dispatch one complete RS-485 frame as Modbus RTU (PR10). Requests are
+     * validated and forwarded to the channel service; a malformed or wrongly
+     * addressed frame cannot change any power output. */
+    ModbusDevice_Poll();
+
+    /*
+     * Service a TIC input-change interrupt in the main context (never in the
+     * ISR). Reading INT_STAT clears it and releases INT_N on the CS rising
+     * edge; the fresh input snapshot is folded into the DI service, which owns
+     * the debounced state, change bitmap and event journal (PR8). TIC errors
+     * mark the inputs untrusted but must not stall the power-path state machine.
+     */
+    if (Tic_IsConfigured() && Tic_HasEvent())
+    {
+      uint32_t tic_status = 0U;
+      uint32_t tic_inputs = 0U;
+      (void)Tic_ReadInterruptStatus(&tic_status);
+      if (Tic_ReadInputs(&tic_inputs) == TIC_OK)
+      {
+        if (DiService_IsValid())
+        {
+          (void)DiService_Update(tic_inputs, HAL_GetTick());
+        }
+        else
+        {
+          /* Recovered after a fault: re-baseline before resuming events. */
+          DiService_ApplySnapshot(tic_inputs, HAL_GetTick());
+        }
+      }
+      else
+      {
+        DiService_SetInvalid();
+      }
+      Tic_ClearEvent();
+    }
+
     if (TestButton_GetPressedEvent())
     {
-      if (!Channel_Pulse(LOCK_TEST_CHANNEL, LOCK_PULSE_MS))
+#if (TEST_BUTTON_MODE == TEST_MODE_BRINGUP_PULSE)
+      ChannelResult result = Channel_Start(LOCK_TEST_CHANNEL, LOCK_PULSE_MS);
+      if ((result == CHANNEL_BAD_CHANNEL) || (result == CHANNEL_FAULT_ACTIVE))
       {
         Outputs_ForceSafeState();
         LedError_Set(true);
       }
+#endif /* TEST_BUTTON_MODE == TEST_MODE_BRINGUP_PULSE */
     }
+
+    LedError_Set(Channel_HasFault() || ResetReason_WasWatchdog() ||
+                 !Rs485Transport_IsReady());
+
+    /* Visible "alive" heartbeat on LED_STATUS (independent of LED_ERROR). */
+    BoardLeds_Task();
+
+
+    /*
+     * Health-gated watchdog service. The IWDG is refreshed only while the
+     * power path stays consistent: a latched fault is acceptable as long as
+     * the outputs are actually safe. If an emergency-off failed to reach
+     * safe state, stop refreshing and let the watchdog reset the MCU.
+     */
+    bool healthy = true;
+    if ((Channel_GetState() == CHANNEL_STATE_FAULT) && !Outputs_IsSafe())
+    {
+      healthy = false;
+    }
+    if (healthy)
+    {
+      Watchdog_Refresh();
+    }
+
     HAL_Delay(1U);
   }
   /* USER CODE END 3 */
@@ -245,20 +395,31 @@ static void MX_SPI1_Init(void)
 
   /* USER CODE END SPI1_Init 1 */
   /* SPI1 parameter configuration*/
+  /*
+   * TIC10024-Q1 contract (docs/tic10024-spi-contract.md):
+   *   - SPI mode 1: CPOL=0 (idle low), CPHA=1 (2EDGE). SI is latched on the
+   *     falling SCLK edge and SO is valid on the falling edge.
+   *   - 8-bit data size: 32-bit frames are sent as 4 contiguous bytes in one
+   *     CS-low burst. The bring-up SPI_DATASIZE_4BIT was a placeholder and is
+   *     replaced here per the datasheet.
+   *   - Hardware NSS hard-output with NSS pulse DISABLED so CS stays low for the
+   *     whole 32-bit transaction; the driver forces CS high between frames.
+   *   - Prescaler /8 -> 2 MHz at 16 MHz PCLK, below the 4 MHz device maximum.
+   */
   hspi1.Instance = SPI1;
   hspi1.Init.Mode = SPI_MODE_MASTER;
   hspi1.Init.Direction = SPI_DIRECTION_2LINES;
-  hspi1.Init.DataSize = SPI_DATASIZE_4BIT;
+  hspi1.Init.DataSize = SPI_DATASIZE_8BIT;
   hspi1.Init.CLKPolarity = SPI_POLARITY_LOW;
-  hspi1.Init.CLKPhase = SPI_PHASE_1EDGE;
+  hspi1.Init.CLKPhase = SPI_PHASE_2EDGE;
   hspi1.Init.NSS = SPI_NSS_HARD_OUTPUT;
-  hspi1.Init.BaudRatePrescaler = SPI_BAUDRATEPRESCALER_2;
+  hspi1.Init.BaudRatePrescaler = SPI_BAUDRATEPRESCALER_8;
   hspi1.Init.FirstBit = SPI_FIRSTBIT_MSB;
   hspi1.Init.TIMode = SPI_TIMODE_DISABLE;
   hspi1.Init.CRCCalculation = SPI_CRCCALCULATION_DISABLE;
   hspi1.Init.CRCPolynomial = 7;
   hspi1.Init.CRCLength = SPI_CRC_LENGTH_DATASIZE;
-  hspi1.Init.NSSPMode = SPI_NSS_PULSE_ENABLE;
+  hspi1.Init.NSSPMode = SPI_NSS_PULSE_DISABLE;
   if (HAL_SPI_Init(&hspi1) != HAL_OK)
   {
     Error_Handler();
@@ -385,8 +546,9 @@ static void MX_GPIO_Init(void)
   HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
 
   /*Configure GPIO pin : TIC12400_INT_N_Pin */
+  /* INT_N is active-low: assert on the FALLING edge (datasheet contract). */
   GPIO_InitStruct.Pin = TIC12400_INT_N_Pin;
-  GPIO_InitStruct.Mode = GPIO_MODE_IT_RISING;
+  GPIO_InitStruct.Mode = GPIO_MODE_IT_FALLING;
   GPIO_InitStruct.Pull = GPIO_NOPULL;
   HAL_GPIO_Init(TIC12400_INT_N_GPIO_Port, &GPIO_InitStruct);
 
@@ -406,6 +568,36 @@ static void MX_GPIO_Init(void)
 }
 
 /* USER CODE BEGIN 4 */
+
+/**
+  * @brief TIM16 Initialization Function (independent channel hard-timeout).
+  * @note  1 kHz time base (1 ms/tick). One-pulse mode so the counter stops
+  *        itself after firing the hard cutoff. Clock and NVIC are configured
+  *        here to avoid regenerating the .ioc for this safety-only timer.
+  * @retval None
+  */
+static void MX_TIM16_Init(void)
+{
+  __HAL_RCC_TIM16_CLK_ENABLE();
+
+  htim16.Instance = TIM16;
+  htim16.Init.Prescaler = 16000U - 1U;           /* 16 MHz -> 1 kHz (1 ms). */
+  htim16.Init.CounterMode = TIM_COUNTERMODE_UP;
+  htim16.Init.Period = HARD_SAFETY_LIMIT_MS - 1U;
+  htim16.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
+  htim16.Init.RepetitionCounter = 0U;
+  htim16.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
+  if (HAL_TIM_Base_Init(&htim16) != HAL_OK)
+  {
+    Error_Handler();
+  }
+
+  /* One-pulse mode: the cutoff is a single-shot event per pulse. */
+  htim16.Instance->CR1 |= TIM_CR1_OPM;
+
+  HAL_NVIC_SetPriority(TIM16_IRQn, 2, 0);
+  HAL_NVIC_EnableIRQ(TIM16_IRQn);
+}
 
 /* USER CODE END 4 */
 
@@ -427,7 +619,11 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
     HAL_IncTick();
   }
   /* USER CODE BEGIN Callback 1 */
-
+  else if (htim->Instance == TIM16)
+  {
+    /* Independent hard-timeout expired: force the power path off. */
+    Channel_HardTimeoutISR();
+  }
   /* USER CODE END Callback 1 */
 }
 

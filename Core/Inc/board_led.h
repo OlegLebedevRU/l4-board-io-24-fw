@@ -12,6 +12,8 @@ void BoardLeds_Init(void);
 void BoardLeds_AllOff(void);
 void LedStatus_Set(bool on);
 void LedError_Set(bool on);
+void LedStatus_Toggle(void);
 void BoardLeds_StartupBlink(void);
+void BoardLeds_Task(void);
 
 #endif /* BOARD_LED_H */

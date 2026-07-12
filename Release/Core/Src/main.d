@@ -37,7 +37,11 @@ Core/Src/main.o: ../Core/Src/main.c ../Core/Inc/main.h \
  ../Drivers/STM32G0xx_HAL_Driver/Inc/stm32g0xx_hal_uart.h \
  ../Drivers/STM32G0xx_HAL_Driver/Inc/stm32g0xx_hal_uart_ex.h \
  ../Core/Inc/app_config.h ../Core/Inc/board_led.h ../Core/Inc/main.h \
- ../Core/Inc/channel_output.h ../Core/Inc/test_button.h
+ ../Core/Inc/channel_output.h ../Core/Inc/di_service.h \
+ ../Core/Inc/dip_address.h ../Core/Inc/reset_reason.h \
+ ../Core/Inc/modbus_device.h ../Core/Inc/rs485_transport.h \
+ ../Core/Inc/rs485_frame.h ../Core/Inc/test_button.h \
+ ../Core/Inc/tic10x24.h ../Core/Inc/watchdog.h
 ../Core/Inc/main.h:
 ../Drivers/STM32G0xx_HAL_Driver/Inc/stm32g0xx_hal.h:
 ../Core/Inc/stm32g0xx_hal_conf.h:
@@ -80,4 +84,12 @@ Core/Src/main.o: ../Core/Src/main.c ../Core/Inc/main.h \
 ../Core/Inc/board_led.h:
 ../Core/Inc/main.h:
 ../Core/Inc/channel_output.h:
+../Core/Inc/di_service.h:
+../Core/Inc/dip_address.h:
+../Core/Inc/reset_reason.h:
+../Core/Inc/modbus_device.h:
+../Core/Inc/rs485_transport.h:
+../Core/Inc/rs485_frame.h:
 ../Core/Inc/test_button.h:
+../Core/Inc/tic10x24.h:
+../Core/Inc/watchdog.h:

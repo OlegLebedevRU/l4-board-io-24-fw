@@ -33,9 +33,32 @@ void LedError_Set(bool on)
 
 void BoardLeds_StartupBlink(void)
 {
-  LedStatus_Set(true);
-  LedError_Set(true);
-  HAL_Delay(STARTUP_LED_ON_MS);
-  BoardLeds_AllOff();
-  HAL_Delay(STARTUP_LED_OFF_MS);
+  /* Repeat the boot flash a few times so it is easy to catch visually and so
+   * LED wiring/polarity can be confirmed on the bench. */
+  for (uint32_t i = 0U; i < STARTUP_LED_BLINKS; i++)
+  {
+    LedStatus_Set(true);
+    LedError_Set(true);
+    HAL_Delay(STARTUP_LED_ON_MS);
+    BoardLeds_AllOff();
+    HAL_Delay(STARTUP_LED_OFF_MS);
+  }
+}
+
+void LedStatus_Toggle(void)
+{
+  HAL_GPIO_TogglePin(LED_STATUS_GPIO_Port, LED_STATUS_Pin);
+}
+
+void BoardLeds_Task(void)
+{
+  /* Continuous "alive/ready" heartbeat on LED_STATUS so the board is visibly
+   * running even when idle. Period ~1 Hz (500 ms on / 500 ms off). */
+  static uint32_t last_ms = 0U;
+  uint32_t now = HAL_GetTick();
+  if ((now - last_ms) >= STATUS_HEARTBEAT_MS)
+  {
+    last_ms = now;
+    LedStatus_Toggle();
+  }
 }

@@ -7,41 +7,86 @@
 C_SRCS += \
 ../Core/Src/app_freertos.c \
 ../Core/Src/board_led.c \
+../Core/Src/channel_diagnostics.c \
+../Core/Src/channel_map.c \
 ../Core/Src/channel_output.c \
+../Core/Src/config_store.c \
+../Core/Src/crc16.c \
+../Core/Src/current_sense.c \
+../Core/Src/di_service.c \
+../Core/Src/dip_address.c \
 ../Core/Src/main.c \
+../Core/Src/modbus_device.c \
+../Core/Src/modbus_rtu.c \
+../Core/Src/reset_reason.c \
+../Core/Src/rs485_frame.c \
+../Core/Src/rs485_transport.c \
 ../Core/Src/stm32g0xx_hal_msp.c \
 ../Core/Src/stm32g0xx_hal_timebase_tim.c \
 ../Core/Src/stm32g0xx_it.c \
 ../Core/Src/syscalls.c \
 ../Core/Src/sysmem.c \
 ../Core/Src/system_stm32g0xx.c \
-../Core/Src/test_button.c 
+../Core/Src/test_button.c \
+../Core/Src/tic10x24.c \
+../Core/Src/tic_frame.c \
+../Core/Src/watchdog.c
 
 OBJS += \
 ./Core/Src/app_freertos.o \
 ./Core/Src/board_led.o \
+./Core/Src/channel_diagnostics.o \
+./Core/Src/channel_map.o \
 ./Core/Src/channel_output.o \
+./Core/Src/config_store.o \
+./Core/Src/crc16.o \
+./Core/Src/current_sense.o \
+./Core/Src/di_service.o \
+./Core/Src/dip_address.o \
 ./Core/Src/main.o \
+./Core/Src/modbus_device.o \
+./Core/Src/modbus_rtu.o \
+./Core/Src/reset_reason.o \
+./Core/Src/rs485_frame.o \
+./Core/Src/rs485_transport.o \
 ./Core/Src/stm32g0xx_hal_msp.o \
 ./Core/Src/stm32g0xx_hal_timebase_tim.o \
 ./Core/Src/stm32g0xx_it.o \
 ./Core/Src/syscalls.o \
 ./Core/Src/sysmem.o \
 ./Core/Src/system_stm32g0xx.o \
-./Core/Src/test_button.o 
+./Core/Src/test_button.o \
+./Core/Src/tic10x24.o \
+./Core/Src/tic_frame.o \
+./Core/Src/watchdog.o
 
 C_DEPS += \
 ./Core/Src/app_freertos.d \
 ./Core/Src/board_led.d \
+./Core/Src/channel_diagnostics.d \
+./Core/Src/channel_map.d \
 ./Core/Src/channel_output.d \
+./Core/Src/config_store.d \
+./Core/Src/crc16.d \
+./Core/Src/current_sense.d \
+./Core/Src/di_service.d \
+./Core/Src/dip_address.d \
 ./Core/Src/main.d \
+./Core/Src/modbus_device.d \
+./Core/Src/modbus_rtu.d \
+./Core/Src/reset_reason.d \
+./Core/Src/rs485_frame.d \
+./Core/Src/rs485_transport.d \
 ./Core/Src/stm32g0xx_hal_msp.d \
 ./Core/Src/stm32g0xx_hal_timebase_tim.d \
 ./Core/Src/stm32g0xx_it.d \
 ./Core/Src/syscalls.d \
 ./Core/Src/sysmem.d \
 ./Core/Src/system_stm32g0xx.d \
-./Core/Src/test_button.d 
+./Core/Src/test_button.d \
+./Core/Src/tic10x24.d \
+./Core/Src/tic_frame.d \
+./Core/Src/watchdog.d
 
 
 # Each subdirectory must supply rules for building sources it contributes

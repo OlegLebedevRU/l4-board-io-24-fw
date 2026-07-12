@@ -1,0 +1,40 @@
+{
+  "active_device": {
+    "address": 1,
+    "port": "COM7",
+    "baudrate": 115200,
+    "device_id": 19508,
+    "hw_version": 256,
+    "fw_version": 256,
+    "protocol_version": 256,
+    "node_addr_register": 1,
+    "channel_count": 24,
+    "di_count": 24,
+    "capabilities": 6,
+    "last_seen_utc": "2026-07-12T09:34:59.570443+00:00",
+    "last_cmd_seq": 1
+  },
+  "last_scan": {
+    "port": "COM7",
+    "hits": [
+      {
+        "address": 1,
+        "baudrate": 115200,
+        "device_id": 19508,
+        "hw_version": 256,
+        "fw_version": 256,
+        "protocol_version": 256,
+        "node_addr_register": 1,
+        "channel_count": 24,
+        "di_count": 24,
+        "capabilities": 6,
+        "device_id_hex": "0x4C34",
+        "hw_version_hex": "0x0100",
+        "fw_version_hex": "0x0100",
+        "protocol_version_hex": "0x0100",
+        "capabilities_hex": "0x0006"
+      }
+    ],
+    "scanned_at_utc": "2026-07-12T09:27:18.568476+00:00"
+  }
+}

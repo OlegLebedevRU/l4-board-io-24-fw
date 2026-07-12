@@ -1,6 +1,7 @@
-../Core/Src/board_led.c:25:6:LedStatus_Set	8	static
-../Core/Src/board_led.c:31:6:LedError_Set	8	static
-../Core/Src/board_led.c:19:6:BoardLeds_AllOff	8	static
-../Core/Src/board_led.c:13:6:BoardLeds_Init	8	static
-../Core/Src/board_led.c:37:6:BoardLeds_StartupBlink	8	static
-../Core/Src/board_led.c:46:6:BoardLeds_HeartbeatTask	8	static
+../Core/Src/board_led.c:22:6:LedStatus_Set	8	static
+../Core/Src/board_led.c:28:6:LedError_Set	8	static
+../Core/Src/board_led.c:16:6:BoardLeds_AllOff	8	static
+../Core/Src/board_led.c:11:6:BoardLeds_Init	8	static
+../Core/Src/board_led.c:34:6:BoardLeds_StartupBlink	8	static
+../Core/Src/board_led.c:48:6:LedStatus_Toggle	8	static
+../Core/Src/board_led.c:53:6:BoardLeds_Task	8	static

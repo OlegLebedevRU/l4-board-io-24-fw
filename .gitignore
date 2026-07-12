@@ -1,0 +1,35 @@
+# STM32CubeIDE / generated build outputs
+/Debug/
+/Release/
+
+# Firmware binaries and maps
+*.elf
+*.bin
+*.hex
+*.map
+*.list
+
+# Compiler / linker intermediates
+*.o
+*.obj
+*.d
+*.su
+*.a
+*.i
+*.srec
+*.tmp
+
+# Build logs and reports
+*.log
+
+# Python tooling caches and local environments
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# OS / editor noise
+Thumbs.db
+Desktop.ini
+.DS_Store

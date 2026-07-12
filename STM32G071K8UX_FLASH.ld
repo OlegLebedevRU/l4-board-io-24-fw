@@ -45,7 +45,15 @@ _Min_Stack_Size = 0x800; /* required amount of stack */
 MEMORY
 {
   RAM    (xrw)    : ORIGIN = 0x20000000,   LENGTH = 36K
-  FLASH    (rx)    : ORIGIN = 0x8000000,   LENGTH = 64K
+  FLASH    (rx)    : ORIGIN = 0x8000000,   LENGTH = 62K
+  /*
+   * Last 2 KB page (0x0800F800..0x0800FFFF) reserved for the versioned
+   * configuration record (plan Этап 17 / PR13, Core/Src/config_store.c).
+   * Deliberately excluded from the linker-visible FLASH region above so
+   * application code/data can never be placed over it. Accessed directly by
+   * address (CONFIG_FLASH_ADDR in app_config.h) via the HAL flash driver,
+   * not referenced from any linker section.
+   */
 }
 
 /* Sections */
