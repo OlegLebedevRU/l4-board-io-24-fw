@@ -1,4 +1,0 @@
-../Core/Src/tic_frame.c:11:17:tic_frame_popcount	24	static
-../Core/Src/tic_frame.c:22:10:Tic_OddParityBit	16	static
-../Core/Src/tic_frame.c:29:10:Tic_BuildFrame	24	static
-../Core/Src/tic_frame.c:39:10:Tic_CrcCcitt	32	static

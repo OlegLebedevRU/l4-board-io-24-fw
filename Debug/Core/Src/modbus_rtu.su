@@ -1,8 +1,0 @@
-../Core/Src/modbus_rtu.c:12:17:Modbus_Read16	16	static
-../Core/Src/modbus_rtu.c:17:13:Modbus_Write16	16	static
-../Core/Src/modbus_rtu.c:24:17:Modbus_Finalize	32	static
-../Core/Src/modbus_rtu.c:32:17:Modbus_BuildException	24	static
-../Core/Src/modbus_rtu.c:41:17:Modbus_HandleRead	56	static
-../Core/Src/modbus_rtu.c:85:17:Modbus_HandleWriteSingle	48	static
-../Core/Src/modbus_rtu.c:118:17:Modbus_HandleWriteMultiple	56	static
-../Core/Src/modbus_rtu.c:167:10:Modbus_ProcessFrame	48	static

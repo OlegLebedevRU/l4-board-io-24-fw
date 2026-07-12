@@ -1,8 +1,0 @@
-../Core/Src/board_led.c:5:22:LedState	2
-../Core/Src/board_led.c:11:6:BoardLeds_Init	1
-../Core/Src/board_led.c:16:6:BoardLeds_AllOff	1
-../Core/Src/board_led.c:22:6:LedStatus_Set	1
-../Core/Src/board_led.c:28:6:LedError_Set	1
-../Core/Src/board_led.c:34:6:BoardLeds_StartupBlink	2
-../Core/Src/board_led.c:48:6:LedStatus_Toggle	1
-../Core/Src/board_led.c:53:6:BoardLeds_Task	2

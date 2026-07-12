@@ -1,5 +1,0 @@
-../Core/Src/rs485_frame.c:5:6:Rs485Frame_Init	2
-../Core/Src/rs485_frame.c:13:6:Rs485Frame_Append	5
-../Core/Src/rs485_frame.c:31:6:Rs485Frame_EndGap	4
-../Core/Src/rs485_frame.c:48:6:Rs485Frame_CopyComplete	6
-../Core/Src/rs485_frame.c:68:6:Rs485Frame_Consume	1

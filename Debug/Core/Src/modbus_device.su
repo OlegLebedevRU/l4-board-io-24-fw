@@ -1,9 +1,0 @@
-../Core/Src/modbus_device.c:150:10:ModbusDevice_UptimeSeconds	8	static
-../Core/Src/modbus_device.c:155:17:ModbusDevice_StatusFlags	24	static
-../Core/Src/modbus_device.c:186:17:ModbusDevice_PackMinMax	32	static
-../Core/Src/modbus_device.c:195:13:ModbusDevice_ReadRegister	72	static
-../Core/Src/modbus_device.c:330:16:ModbusDevice_WriteRegister	24	static
-../Core/Src/modbus_device.c:447:13:ModbusDevice_StartPulse	24	static
-../Core/Src/modbus_device.c:495:13:ModbusDevice_CommitWrite	24	static
-../Core/Src/modbus_device.c:581:6:ModbusDevice_Init	24	static
-../Core/Src/modbus_device.c:613:6:ModbusDevice_Poll	32	static

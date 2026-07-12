@@ -1,5 +1,0 @@
-../Core/Src/dip_address.c:23:16:Dip_ReadNibble	5
-../Core/Src/dip_address.c:47:6:DipAddress_Init	4
-../Core/Src/dip_address.c:80:9:DipAddress_GetRaw	1
-../Core/Src/dip_address.c:85:9:DipAddress_GetNodeAddress	1
-../Core/Src/dip_address.c:90:6:DipAddress_IsLatched	1

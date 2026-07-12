@@ -1,2 +1,0 @@
-../Core/Src/watchdog.c:18:6:Watchdog_Init	16	static
-../Core/Src/watchdog.c:41:6:Watchdog_Refresh	8	static
