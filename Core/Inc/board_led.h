@@ -14,6 +14,10 @@ void LedStatus_Set(bool on);
 void LedError_Set(bool on);
 void LedStatus_Toggle(void);
 void BoardLeds_StartupBlink(void);
-void BoardLeds_Task(void);
+
+/* Runtime LED policy. Priority: reset-required dual blink, short-circuit
+ * ERROR fast blink, then steady error and the STATUS pulse/heartbeat state. */
+void BoardLeds_Task(bool pulse_active, bool error_active,
+					bool short_circuit, bool reset_required);
 
 #endif /* BOARD_LED_H */

@@ -314,7 +314,31 @@ void Channel_Task(void)
           EnterFault();
           break;
         }
-        /* Arm the independent hard cutoff before energising the load. */
+        /* DIAG_EN is now asserted (inside Channel_Select()) but the load is
+         * still off. Wait out DIAG_EN_SETTLE_MS before MASTER_SW_EN so the
+         * PA15->DIAG_EN 10k/100k divider network and the TPS1H100's internal
+         * diag-enable propagation have resolved (app_config.h). */
+        state_deadline_ms = HAL_GetTick() + DIAG_EN_SETTLE_MS;
+        channel_state = CHANNEL_STATE_DIAG_SETTLE;
+      }
+      break;
+
+    case CHANNEL_STATE_DIAG_SETTLE:
+      if (abort_requested)
+      {
+        /* Load never energised (MASTER_SW_EN still off): safe to unwind
+         * straight back to SAFE, same as an abort during BREAK_BEFORE_MAKE. */
+        CurrentSense_DiagDisable();
+        CurrentSense_EndPulse();
+        Outputs_ForceSafeState();
+        active_channel = 0U;
+        abort_requested = false;
+        channel_state = CHANNEL_STATE_SAFE;
+        break;
+      }
+      if ((int32_t)(now - state_deadline_ms) >= 0)
+      {
+        /* Arm the independent hard cutoff right before energising the load. */
         HardTimeout_Start();
         HAL_GPIO_WritePin(MASTER_SW_EN_GPIO_Port, MASTER_SW_EN_Pin, GPIO_PIN_SET);
         state_deadline_ms = HAL_GetTick() + pulse_duration_ms;
@@ -324,6 +348,15 @@ void Channel_Task(void)
 
     case CHANNEL_STATE_PULSE_ACTIVE:
       CurrentSense_Sample();
+      if (CurrentSense_ActivePulseIsFaultLevel())
+      {
+        /* Fault-level SNS was just observed. End the energised portion now
+         * through the normal flyback path so diagnostics keep the saturated
+         * stats but the channel is not held on for the remaining test time. */
+        abort_requested = false;
+        BeginFlyback();
+        break;
+      }
       if (abort_requested || ((int32_t)(now - state_deadline_ms) >= 0))
       {
         abort_requested = false;

@@ -29,6 +29,7 @@
 #include "current_sense.h"
 #include "di_service.h"
 #include "dip_address.h"
+#include "local_test.h"
 #include "reset_reason.h"
 #include "modbus_device.h"
 #include "rs485_transport.h"
@@ -121,15 +122,19 @@ int main(void)
   BoardLeds_StartupBlink();
   TestButton_Init();
 
-  /* PB3 is controlled only by USART1 hardware DE. The transport owns UART
-   * buffering and frame boundaries; the Modbus device consumes complete frames. */
-  if (Rs485Transport_Init(&huart1) != RS485_TRANSPORT_OK)
-  {
-    LedError_Set(true);
-  }
-
   /* Latch the node address once, after safe-state, before the runtime loop. */
   DipAddress_Init();
+
+  /* DIP=0000 is a local-only service mode: UART/RS-485 is deliberately not
+   * attached to the protocol transport. Values 1..15 are Modbus RTU addresses
+   * exactly as selected, without the former +1 offset. */
+  if (DipAddress_GetRaw() != 0U)
+  {
+    if (Rs485Transport_Init(&huart1) != RS485_TRANSPORT_OK)
+    {
+      LedError_Set(true);
+    }
+  }
 
   /*
    * Load the versioned configuration record (plan Этап 17 / PR13). Runs
@@ -183,6 +188,7 @@ int main(void)
    * only ever issues short Channel_Start() pulses through the existing
    * safety-checked service; nothing above depends on it being ready earlier. */
   Diagnostics_Init();
+  LocalTest_Init();
 
   /* Start the independent watchdog only after safe-state is established. */
   Watchdog_Init();
@@ -197,6 +203,15 @@ int main(void)
 
     /* USER CODE BEGIN 3 */
     TestButton_Task();
+    DipAddress_Task();
+    if (DipAddress_ResetRequired())
+    {
+      /* Do not adopt a new identity live. Stop any current pulse through the
+       * normal safe flyback sequence and prevent every queued follow-up. */
+      Channel_Abort();
+      Diagnostics_Cancel();
+      LocalTest_Cancel();
+    }
     Channel_Task();
 
     /* Non-blocking diagnostic pulse/sweep/calibration sequencing (PR12).
@@ -204,10 +219,17 @@ int main(void)
      * touches power GPIO directly. */
     Diagnostics_Task();
 
+    /* Local functional test scheduling is separate from diagnostics: it uses
+     * normal LOCK_PULSE_MS opening pulses for channels 1..24. */
+    LocalTest_Task();
+
     /* Dispatch one complete RS-485 frame as Modbus RTU (PR10). Requests are
      * validated and forwarded to the channel service; a malformed or wrongly
      * addressed frame cannot change any power output. */
-    ModbusDevice_Poll();
+    if ((DipAddress_GetRaw() != 0U) && !DipAddress_ResetRequired())
+    {
+      ModbusDevice_Poll();
+    }
 
     /*
      * Service a TIC input-change interrupt in the main context (never in the
@@ -242,21 +264,34 @@ int main(void)
 
     if (TestButton_GetPressedEvent())
     {
-#if (TEST_BUTTON_MODE == TEST_MODE_BRINGUP_PULSE)
-      ChannelResult result = Channel_Start(LOCK_TEST_CHANNEL, LOCK_PULSE_MS);
-      if ((result == CHANNEL_BAD_CHANNEL) || (result == CHANNEL_FAULT_ACTIVE))
+      if (!DipAddress_ResetRequired())
       {
-        Outputs_ForceSafeState();
-        LedError_Set(true);
+        if (DipAddress_GetRaw() == 0U)
+        {
+          (void)LocalTest_Start();
+        }
+        else
+        {
+          /* In Modbus mode TEST never opens a lock: it starts one short,
+           * sequential diagnostic sweep of all channels. */
+          (void)Diagnostics_StartSweep(0U);
+        }
       }
-#endif /* TEST_BUTTON_MODE == TEST_MODE_BRINGUP_PULSE */
     }
 
-    LedError_Set(Channel_HasFault() || ResetReason_WasWatchdog() ||
-                 !Rs485Transport_IsReady());
+    {
+      ChannelState channel_state = Channel_GetState();
+      bool pulse_active = (channel_state == CHANNEL_STATE_PULSE_ACTIVE);
+      bool spi_error = !Tic_IsConfigured() || !DiService_IsValid();
+      bool transport_error = (DipAddress_GetRaw() != 0U) &&
+                             !Rs485Transport_IsReady();
+      bool error_active = spi_error || Channel_HasFault() ||
+                          ResetReason_WasWatchdog() || transport_error;
 
-    /* Visible "alive" heartbeat on LED_STATUS (independent of LED_ERROR). */
-    BoardLeds_Task();
+      BoardLeds_Task(pulse_active, error_active,
+                     CurrentSense_HasShortCircuit(),
+                     DipAddress_ResetRequired());
+    }
 
 
     /*
@@ -355,8 +390,20 @@ static void MX_ADC1_Init(void)
   hadc1.Init.ExternalTrigConvEdge = ADC_EXTERNALTRIGCONVEDGE_NONE;
   hadc1.Init.DMAContinuousRequests = DISABLE;
   hadc1.Init.Overrun = ADC_OVR_DATA_PRESERVED;
-  hadc1.Init.SamplingTimeCommon1 = ADC_SAMPLETIME_1CYCLE_5;
-  hadc1.Init.SamplingTimeCommon2 = ADC_SAMPLETIME_1CYCLE_5;
+  /*
+   * SamplingTimeCommon1/2: raised from the CubeMX default of 1.5 ADC cycles
+   * to 160.5 cycles. TPS1H100 CS/SNS is a high-impedance node; 1.5 cycles is
+   * far too short for the ADC sample-and-hold capacitor to settle and was
+   * measured to under-report real load current by roughly an order of
+   * magnitude (HIL test: ~57 mA reported vs ~1.5-2 A on a bench supply
+   * meter for the same lock-solenoid pulse). NOTE: the .ioc does not
+   * currently override this parameter (CubeMX default), so regenerating
+   * code from the .ioc will silently revert this line; if the .ioc is ever
+   * touched for ADC1, re-apply ADC_SAMPLETIME_160CYCLES_5 here or add the
+   * override to the .ioc itself.
+   */
+  hadc1.Init.SamplingTimeCommon1 = ADC_SAMPLETIME_160CYCLES_5;
+  hadc1.Init.SamplingTimeCommon2 = ADC_SAMPLETIME_160CYCLES_5;
   hadc1.Init.OversamplingMode = DISABLE;
   hadc1.Init.TriggerFrequencyMode = ADC_TRIGGER_FREQ_HIGH;
   if (HAL_ADC_Init(&hadc1) != HAL_OK)

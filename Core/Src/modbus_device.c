@@ -12,6 +12,7 @@
 #include "rs485_transport.h"
 
 #include "stm32g0xx_hal.h"
+#include "tic10x24.h"
 
 #include <stddef.h>
 
@@ -44,10 +45,20 @@
 #define REG_MAX_PULSE_MS       (0x010AU)
 #define REG_LAST_PULSE_TIME    (0x010DU)
 #define REG_LAST_PULSE_FLAGS   (0x010EU)
+#define REG_LAST_PULSE_SAMPLE_COUNT   (0x010FU)
 #define REG_LAST_PULSE_CURRENT       (0x010CU)
 #define REG_LAST_PULSE_I_MEAN_MA     (0x0110U)
 #define REG_LAST_PULSE_I_STDDEV_MA   (0x0111U)
 #define REG_LAST_PULSE_I_MINMAX_MA   (0x0112U)
+#define REG_LAST_PULSE_RAW_MEAN      (0x0117U)
+#define REG_LAST_PULSE_RAW_STDDEV    (0x0118U)
+#define REG_LAST_PULSE_RAW_MIN       (0x0119U)
+#define REG_LAST_PULSE_RAW_MAX       (0x011AU)
+#define REG_LAST_PULSE_RAW_FIRST     (0x011BU)
+#define REG_LAST_PULSE_RAW_LAST      (0x011CU)
+#define REG_LAST_PULSE_SAT_COUNT     (0x011DU)
+#define REG_LAST_PULSE_SETTLE_SKIPS  (0x011EU)
+#define REG_LAST_PULSE_HIL_SAMPLE_COUNT (0x011FU)
 
 #define REG_DI_STATE_LO        (0x0200U)
 #define REG_DI_STATE_HI        (0x0201U)
@@ -70,6 +81,19 @@
 #define REG_DIAG_RESULT_I_BASELINE_MA (0x0325U)
 #define REG_DIAG_RESULT_FLAGS         (0x0326U)
 #define REG_DIAG_T_TEST_MAX_MS        (0x0327U)
+
+/*
+ * Aggregated per-channel lock/solenoid presence map (plan Этап 16 ext,
+ * request "диагностика наличия подключенного замка"). Populated from the
+ * per-channel results of the most recent diagnostic test/sweep/calibration
+ * on each channel (channel_diagnostics.c RecordChannelResult()); a channel
+ * never tested since boot reads 0 in both masks. Bit N-1 = physical channel
+ * N (1..24), *_LO = channels 1..16, *_HI = channels 17..24 (upper byte 0).
+ */
+#define REG_DIAG_LOCK_PRESENT_LO      (0x0328U)
+#define REG_DIAG_LOCK_PRESENT_HI      (0x0329U)
+#define REG_DIAG_LOCK_FAULT_LO        (0x032AU)
+#define REG_DIAG_LOCK_FAULT_HI        (0x032BU)
 
 /* DIAG_CMD_OPTIONS bits (protocol 0x0322). */
 #define DIAG_OPT_START      (1U << 0)
@@ -104,6 +128,11 @@
 #define STATUS_PULSE_ACTIVE    (1U << 1)
 #define STATUS_DI_OVERFLOW     (1U << 2)
 #define STATUS_MASTER_FAULT    (1U << 4)
+/* Bit 6: TIC10024-Q1 bring-up failed or the DI snapshot is currently
+ * untrusted (Tic_Configure() failure, SPI/parity error, etc). Was
+ * previously invisible over Modbus: DI would silently stay all-zero
+ * forever with no observable cause. */
+#define STATUS_DI_FAULT        (1U << 6)
 
 typedef struct
 {
@@ -174,6 +203,10 @@ static uint16_t ModbusDevice_StatusFlags(void)
   {
     flags |= STATUS_MASTER_FAULT;
   }
+  if (!Tic_IsConfigured() || !DiService_IsValid())
+  {
+    flags |= STATUS_DI_FAULT;
+  }
 
   return flags;
 }
@@ -231,7 +264,7 @@ static bool ModbusDevice_ReadRegister(void *ctx, uint16_t address,
     case REG_STATUS_FLAGS:     *value = ModbusDevice_StatusFlags(); return true;
     case REG_ACTIVE_CHANNEL:   *value = g_dev.active_channel; return true;
     case REG_LAST_ERROR:       *value = g_dev.last_error; return true;
-    case REG_RESERVED_000F:    *value = 0U; return true;
+    case REG_RESERVED_000F:    *value = (uint16_t)Tic_GetConfigFailStage(); return true;
 
     case REG_CMD_CHANNEL:      *value = g_dev.cmd_channel; return true;
     case REG_CMD_PULSE_MS:     *value = g_dev.cmd_pulse_ms; return true;
@@ -246,17 +279,37 @@ static bool ModbusDevice_ReadRegister(void *ctx, uint16_t address,
     case REG_LAST_PULSE_FLAGS: *value = g_dev.last_pulse_flags; return true;
 
     case REG_LAST_PULSE_CURRENT:
+    case REG_LAST_PULSE_SAMPLE_COUNT:
     case REG_LAST_PULSE_I_MEAN_MA:
     case REG_LAST_PULSE_I_STDDEV_MA:
     case REG_LAST_PULSE_I_MINMAX_MA:
+    case REG_LAST_PULSE_RAW_MEAN:
+    case REG_LAST_PULSE_RAW_STDDEV:
+    case REG_LAST_PULSE_RAW_MIN:
+    case REG_LAST_PULSE_RAW_MAX:
+    case REG_LAST_PULSE_RAW_FIRST:
+    case REG_LAST_PULSE_RAW_LAST:
+    case REG_LAST_PULSE_SAT_COUNT:
+    case REG_LAST_PULSE_SETTLE_SKIPS:
+    case REG_LAST_PULSE_HIL_SAMPLE_COUNT:
     {
       CurrentSensePulseStats stats;
       Channel_GetLastPulseCurrentStats(&stats);
       switch (address)
       {
         case REG_LAST_PULSE_CURRENT:     *value = stats.i_peak_ma; break;
+        case REG_LAST_PULSE_SAMPLE_COUNT:*value = stats.sample_count; break;
         case REG_LAST_PULSE_I_MEAN_MA:   *value = stats.i_mean_ma; break;
         case REG_LAST_PULSE_I_STDDEV_MA: *value = stats.i_stddev_ma; break;
+        case REG_LAST_PULSE_RAW_MEAN:    *value = stats.raw_mean; break;
+        case REG_LAST_PULSE_RAW_STDDEV:  *value = stats.raw_stddev; break;
+        case REG_LAST_PULSE_RAW_MIN:     *value = stats.raw_min; break;
+        case REG_LAST_PULSE_RAW_MAX:     *value = stats.raw_max; break;
+        case REG_LAST_PULSE_RAW_FIRST:   *value = stats.raw_first; break;
+        case REG_LAST_PULSE_RAW_LAST:    *value = stats.raw_last; break;
+        case REG_LAST_PULSE_SAT_COUNT:   *value = stats.saturation_count; break;
+        case REG_LAST_PULSE_SETTLE_SKIPS:*value = stats.settle_skip_count; break;
+        case REG_LAST_PULSE_HIL_SAMPLE_COUNT: *value = stats.sample_count; break;
         case REG_LAST_PULSE_I_MINMAX_MA:
         default:
           *value = ModbusDevice_PackMinMax(stats.i_min_ma, stats.i_peak_ma);
@@ -307,6 +360,19 @@ static bool ModbusDevice_ReadRegister(void *ctx, uint16_t address,
       return true;
     case REG_DIAG_T_TEST_MAX_MS:
       *value = Diagnostics_GetMaxTestMs();
+      return true;
+
+    case REG_DIAG_LOCK_PRESENT_LO:
+      *value = (uint16_t)(Diagnostics_GetLockPresentMask() & 0xFFFFU);
+      return true;
+    case REG_DIAG_LOCK_PRESENT_HI:
+      *value = (uint16_t)((Diagnostics_GetLockPresentMask() >> 16) & 0xFFU);
+      return true;
+    case REG_DIAG_LOCK_FAULT_LO:
+      *value = (uint16_t)(Diagnostics_GetLockFaultMask() & 0xFFFFU);
+      return true;
+    case REG_DIAG_LOCK_FAULT_HI:
+      *value = (uint16_t)((Diagnostics_GetLockFaultMask() >> 16) & 0xFFU);
       return true;
 
     case REG_SERIAL_BAUD_CODE:    *value = Config_GetBaudCode(); return true;

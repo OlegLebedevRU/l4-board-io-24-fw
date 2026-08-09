@@ -19,6 +19,14 @@ typedef struct
 
 static ChannelBaseline baseline[CHANNEL_PHYSICAL_MAX]; /* index = channel - 1 */
 
+/* Latest per-channel diagnostic result (RAM-only), index = channel - 1.
+ * Populated on every completed/faulted pulse (single test, sweep step or
+ * calibration step) so a sweep leaves behind a full 24-channel snapshot
+ * instead of only the last channel's scalar last_status/last_measured_ma. */
+static DiagStatus per_channel_status[CHANNEL_PHYSICAL_MAX];
+static uint16_t   per_channel_ma[CHANNEL_PHYSICAL_MAX];
+static bool       per_channel_tested[CHANNEL_PHYSICAL_MAX];
+
 typedef enum
 {
   DIAG_STATE_IDLE = 0,
@@ -63,6 +71,13 @@ static uint16_t ClampTestMs(uint16_t requested_ms)
 
 static DiagStatus ClassifyStats(uint8_t channel, const CurrentSensePulseStats *stats)
 {
+  if (!CurrentSense_IsHardwareSupported())
+  {
+    /* Board variant without usable analog SNS/current-sense telemetry:
+     * reporting OK/OPEN/DEGRADED from stats would be fabricated, so return
+     * the honest "cannot measure" status instead. */
+    return DIAG_STATUS_SENSOR_UNAVAILABLE;
+  }
   if (stats->saturated)
   {
     /* Fault-level CS/SNS: cannot distinguish SHORT from a generic
@@ -112,6 +127,20 @@ static void FinalizeCalibration(void)
   b->i_stddev_ma = (uint16_t)(cal_sum_stddev_ma / cal_count);
   b->sample_count = cal_count;
   b->valid = true;
+}
+
+/* Records the outcome of one completed/faulted diagnostic pulse into the
+ * per-channel map (Diagnostics_GetLockPresentMask/GetLockFaultMask). Called
+ * from both HandlePulseComplete() and HandlePulseFault() so a channel that
+ * trips a fault mid-sweep is not left stuck at its previous/untested state. */
+static void RecordChannelResult(uint8_t channel, DiagStatus status, uint16_t measured_ma)
+{
+  if ((channel >= CHANNEL_PHYSICAL_MIN) && (channel <= CHANNEL_PHYSICAL_MAX))
+  {
+    per_channel_status[channel - 1U] = status;
+    per_channel_ma[channel - 1U]     = measured_ma;
+    per_channel_tested[channel - 1U] = true;
+  }
 }
 
 /* Issue exactly one diagnostic pulse on `channel`. On rejection (channel
@@ -167,6 +196,7 @@ static void HandlePulseComplete(void)
                           ? baseline[current_channel - 1U].i_mean_ma
                           : 0U;
   last_flags = stats.saturated ? DIAG_FLAG_SATURATED : 0U;
+  RecordChannelResult(current_channel, last_status, last_measured_ma);
 
   if (calibrate_active)
   {
@@ -204,16 +234,24 @@ static void HandlePulseFault(void)
   CurrentSensePulseStats stats;
   Channel_GetLastPulseCurrentStats(&stats);
 
-  last_status = stats.saturated ? DIAG_STATUS_OVERCURRENT : DIAG_STATUS_TIMEOUT;
+  /* stats.saturated is only meaningful with a supported current-sense
+   * front-end (see ClassifyStats() / CurrentSense_IsHardwareSupported()).
+   * If current-sense is unavailable, do not claim OVERCURRENT from raw ADC
+   * state; the fault here is the real safety fault (hard timeout), not a
+   * CS/SNS-derived classification. */
+  bool cs_supported = CurrentSense_IsHardwareSupported();
+  last_status = (cs_supported && stats.saturated) ? DIAG_STATUS_OVERCURRENT
+                                                   : DIAG_STATUS_TIMEOUT;
   last_measured_ma = stats.i_mean_ma;
   last_baseline_ma = baseline[current_channel - 1U].valid
                           ? baseline[current_channel - 1U].i_mean_ma
                           : 0U;
   last_flags = DIAG_FLAG_FAULT | DIAG_FLAG_HARD_TIMEOUT;
-  if (stats.saturated)
+  if (cs_supported && stats.saturated)
   {
     last_flags |= DIAG_FLAG_SATURATED;
   }
+  RecordChannelResult(current_channel, last_status, last_measured_ma);
 
   /* A real safety fault always aborts any sweep/calibration in progress.
    * The fault stays latched (Channel_ClearFault() is never called here):
@@ -236,6 +274,10 @@ void Diagnostics_Init(void)
     baseline[i].i_stddev_ma = 0U;
     baseline[i].sample_count = 0U;
     baseline[i].valid = false;
+
+    per_channel_status[i] = DIAG_STATUS_NOT_CALIBRATED;
+    per_channel_ma[i]     = 0U;
+    per_channel_tested[i] = false;
   }
 
   diag_state = DIAG_STATE_IDLE;
@@ -258,6 +300,13 @@ void Diagnostics_Init(void)
 bool Diagnostics_IsBusy(void)
 {
   return diag_state != DIAG_STATE_IDLE;
+}
+
+void Diagnostics_Cancel(void)
+{
+  sweep_active = false;
+  calibrate_active = false;
+  diag_state = DIAG_STATE_IDLE;
 }
 
 bool Diagnostics_StartTest(uint8_t physical_channel, uint16_t test_ms)
@@ -401,4 +450,48 @@ uint16_t Diagnostics_GetLastFlags(void)
 uint16_t Diagnostics_GetMaxTestMs(void)
 {
   return DIAG_T_TEST_MAX_MS;
+}
+
+uint32_t Diagnostics_GetLockPresentMask(void)
+{
+  uint32_t mask = 0U;
+  for (uint32_t i = 0U; i < CHANNEL_PHYSICAL_MAX; i++)
+  {
+    if (per_channel_tested[i] && (per_channel_ma[i] >= DIAG_OPEN_THRESHOLD_MA))
+    {
+      mask |= (1UL << i);
+    }
+  }
+  return mask;
+}
+
+uint32_t Diagnostics_GetLockFaultMask(void)
+{
+  uint32_t mask = 0U;
+  for (uint32_t i = 0U; i < CHANNEL_PHYSICAL_MAX; i++)
+  {
+    if (per_channel_tested[i] && (per_channel_status[i] == DIAG_STATUS_OVERCURRENT))
+    {
+      mask |= (1UL << i);
+    }
+  }
+  return mask;
+}
+
+DiagStatus Diagnostics_GetChannelStatus(uint8_t physical_channel)
+{
+  if ((physical_channel < CHANNEL_PHYSICAL_MIN) || (physical_channel > CHANNEL_PHYSICAL_MAX))
+  {
+    return DIAG_STATUS_INTERNAL_ERROR;
+  }
+  return per_channel_status[physical_channel - 1U];
+}
+
+uint16_t Diagnostics_GetChannelMeasuredMa(uint8_t physical_channel)
+{
+  if ((physical_channel < CHANNEL_PHYSICAL_MIN) || (physical_channel > CHANNEL_PHYSICAL_MAX))
+  {
+    return 0U;
+  }
+  return per_channel_ma[physical_channel - 1U];
 }

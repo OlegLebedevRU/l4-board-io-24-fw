@@ -11,6 +11,10 @@ typedef enum
 {
   CHANNEL_STATE_SAFE = 0,
   CHANNEL_STATE_BREAK_BEFORE_MAKE,
+  CHANNEL_STATE_DIAG_SETTLE, /* DIAG_EN asserted, MASTER_SW_EN not yet on: lets
+                              * the PA15->DIAG_EN 10k/100k divider network and
+                              * the TPS1H100's internal diag-enable settle
+                              * before power/CS become meaningful. */
   CHANNEL_STATE_PULSE_ACTIVE,
   CHANNEL_STATE_FLYBACK,
   CHANNEL_STATE_ABORTING,

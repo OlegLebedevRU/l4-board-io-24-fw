@@ -19,6 +19,9 @@
 
 static uint8_t dip_raw = 0U;      /* 0..15 */
 static bool    dip_latched = false;
+static uint8_t runtime_candidate = 0U;
+static uint8_t runtime_stable_count = 0U;
+static bool    reset_required = false;
 
 static uint8_t Dip_ReadNibble(void)
 {
@@ -74,6 +77,9 @@ void DipAddress_Init(void)
   }
 
   dip_raw = (uint8_t)(candidate & 0x0FU);
+  runtime_candidate = dip_raw;
+  runtime_stable_count = 0U;
+  reset_required = false;
   dip_latched = true;
 }
 
@@ -84,10 +90,48 @@ uint8_t DipAddress_GetRaw(void)
 
 uint8_t DipAddress_GetNodeAddress(void)
 {
-  return (uint8_t)(dip_raw + 1U);
+  return dip_raw;
 }
 
 bool DipAddress_IsLatched(void)
 {
   return dip_latched;
+}
+
+void DipAddress_Task(void)
+{
+  uint8_t sample;
+
+  if (!dip_latched || reset_required)
+  {
+    return;
+  }
+
+  sample = Dip_ReadNibble();
+  if (sample == dip_raw)
+  {
+    runtime_candidate = sample;
+    runtime_stable_count = 0U;
+    return;
+  }
+
+  if (sample != runtime_candidate)
+  {
+    runtime_candidate = sample;
+    runtime_stable_count = 1U;
+  }
+  else if (runtime_stable_count < DIP_REQUIRED_STABLE)
+  {
+    runtime_stable_count++;
+  }
+
+  if (runtime_stable_count >= DIP_REQUIRED_STABLE)
+  {
+    reset_required = true;
+  }
+}
+
+bool DipAddress_ResetRequired(void)
+{
+  return reset_required;
 }

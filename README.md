@@ -1,26 +1,67 @@
-# l4-board-io-24: minimal bring-up firmware
+# l4-board-io-24 firmware
 
-This first firmware revision is a polling-only STM32Cube HAL application for the STM32G071K8U6. It does not use FreeRTOS, RS-485/Modbus, TIC SPI, ADC diagnostics, or event logging.
+Firmware for an STM32G071K8U6 controller with 24 pulse outputs, 24 digital
+inputs, current-sense protection, and RS-485/Modbus RTU. The controller always
+starts with all power outputs disabled.
 
-## Behaviour
+## Documentation
 
-1. GPIO output latches are initialized to a safe state before their output mode is enabled: both decoder enables inactive, `MASTER_SW_EN=0`, `DIAG_EN=0`, and address `0`.
-2. `LED_STATUS` and `LED_ERROR` turn on together for 150 ms, turn off, then wait 100 ms.
-3. After a debounced `TEST_N` press, physical channel 2 receives one 300 ms pulse.
-4. A further pulse is inhibited until `TEST_N` has been debounced as released.
+- [Руководство разработчика](docs/developer-guide-ru.md) — RS-485/Modbus RTU,
+  адресация, реализованные регистры, открытие канала, polling DI и диагностика.
+- [Руководство пользователя](docs/user-guide-ru.md) — подключение соленоидов,
+  датчиков, RS-485, режимы DIP/TEST/LED и ввод в эксплуатацию.
+- [Назначение и преимущества продукта](docs/product-overview-ru.md) —
+  применение в постаматах, locker-системах и шкафах с множеством ячеек.
 
-## Channel numbering and safety
+## Operating instructions
 
-The public interface accepts physical channel numbers 1 through 24. For channel 2, `decoder_address = 2 - 1 = 1`, so `A0=1`, `A1=A2=A3=0`; only `EN_LO` is asserted low and `EN_HI` remains high.
+### DIP selector
 
-`Channel_Select()` first disables both decoders, writes the address, and enables exactly one decoder. `Channel_DisableAll()` only writes decoder enables high. There is no path that writes both enables low.
+`DIP_ADDR3..0` is read at startup. A closed DIP switch represents logical `1`
+(active-low board wiring). The selected four-bit value has two meanings:
 
-Pulse shutdown order is channel disable, 5 ms flyback blanking, then master-switch disable. `Outputs_ForceSafeState()` always leaves both decoders disabled, `MASTER_SW_EN=0`, and `DIAG_EN=0`. Requested durations are limited to 700 ms.
+| DIP value | Operating mode | RS-485 / Modbus | TEST button action |
+|---:|---|---|---|
+| `0000` | Local functional mode | Disabled: the controller does not initialise the RS-485 transport and sends no Modbus traffic. | Starts one sequential functional pass through channels 1…24. Each channel receives one normal `LOCK_PULSE_MS` opening pulse (currently 300 ms). |
+| `0001`…`1111` | Network mode | Modbus RTU slave address is exactly the DIP value (`1`…`15`), with **no `+1` offset**. | Starts one short diagnostic sweep through channels 1…24. It does not issue normal opening pulses. |
 
-## LED polarity
+One debounced press starts at most one operation. Holding the button does not
+repeat it; release it and press again for a new operation. A press while a
+local pass or diagnostic sweep is already running is ignored.
 
-`LED_STATUS_ACTIVE_LEVEL` and `LED_ERROR_ACTIVE_LEVEL` are `GPIO_PIN_SET` (active-high). This is based on the local `.ioc` / generated GPIO setup, which configures PB8/PB9 as push-pull outputs with reset (low) initial levels. Change the two macros in `Core/Inc/board_led.h` if hardware validation shows a different polarity.
+> **Important:** Set DIP switches only while the controller is reset or
+> unpowered. During operation firmware checks the selector continuously. Once
+> a different stable value is detected it is **not** adopted live: the active
+> pulse is safely aborted through its normal shutdown sequence, queued local
+> and diagnostic pulses are cancelled, Modbus polling stops, and a manual reset
+> is required. Restore/choose the intended DIP value and reset or power-cycle
+> the controller.
 
-## Hardware validation
+### LED indications
 
-No physical board or measurement equipment was available while preparing this firmware. Validate startup LEDs, the channel-2 address lines, the 300 ms `MASTER_SW_EN` pulse, the 5 ms flyback interval, and long button-hold behaviour with a safe load before connecting a lock.
+`LED_STATUS` and `LED_ERROR` are active-high on the current board revision.
+
+| Indication | Meaning |
+|---|---|
+| Both LEDs flash together five times at boot | Startup indication after the output safe-state has been asserted. |
+| `LED_STATUS` heartbeat while idle | Firmware main loop is running. |
+| `LED_STATUS` continuously on during `MASTER_SW_EN` pulse | A channel is energised. In local mode this occurs only during the TEST-initiated channel pass. |
+| `LED_ERROR` steady on | Error condition, including unavailable/untrusted TIC SPI digital-input monitor, watchdog reset history, output state-machine fault, or unavailable RS-485 transport in network mode. |
+| `LED_ERROR` fast blink | Current-sense detected a fault-level (short/overcurrent) condition on at least one channel since boot. This has priority over steady errors. Reset after eliminating the fault. |
+| Both LEDs fast blink together | DIP value changed after startup; no further operation is allowed until manual reset. |
+
+## Output safety
+
+Public channel numbering is physical `1..24`. The output driver never enables
+both decoders simultaneously. Every pulse uses break-before-make, has an
+independent TIM16 hard timeout, and is shut down in the order channel off,
+flyback blanking, master switch off, diagnostics off. A current-sense
+fault-level sample ends the energised portion of the pulse early and is retained
+for `LED_ERROR` reporting until reset.
+
+## Hardware validation required
+
+Before connecting production locks, validate on the actual board: DIP polarity,
+all 24 output mappings, normal and diagnostic pulse durations, safe shutdown
+order, TEST button debounce, Modbus addresses `1..15`, local-mode RS-485
+silence, SPI error indication, DIP-change lockout, and short-circuit response.

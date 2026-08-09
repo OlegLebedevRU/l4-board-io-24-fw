@@ -11,6 +11,12 @@ Source: `docs/hardware-reference/l4-board-io-24/datasheets/tic10024-q1.pdf`
   on every `CS` edge.
 - `INT_N` (PA11) active-low; released on the **CS rising edge** of a READ to
   `INT_STAT`. Base EXTI edge = **falling**.
+- `EN/WAKE` (PA8) is **active-LOW** on this board, confirmed on hardware
+  (HIL bring-up): driving it HIGH left the device completely unresponsive
+  (every SPI transaction read back an all-zero frame failing the odd-parity
+  check, i.e. no answer at all); driving it LOW produced immediate,
+  odd-parity-valid responses. Do not revert to active-high without
+  re-verifying on a scope/hardware.
 
 ## SPI mode
 - SI is latched by the device on the **falling** edge of SCLK.
@@ -59,12 +65,38 @@ result appears in `CRC` (0x03) and `CRC_CALC` (INT_STAT b8) is flagged.
 Physical DI **1..24** ↔ TIC **IN0..IN23** ↔ `IN_STAT_COMP` bit **(DI-1)**.
 Final numbering must be confirmed on hardware during DI bring-up (PR8).
 
+## DI polarity (switch-to-GND, implemented)
+Board wiring (`06-digital-inputs.md`): field switch closes IN*x* to GND;
+service LED lights when the contact is **closed**. With `CS_SELECT=0`
+(current source, CSO) the raw `IN_STAT_COMP` bit reads:
+- `0` when the switch is **closed** (INx pulled near GND, below `THRES_COMP`);
+- `1` when the switch is **open** (INx pulled toward `VS` by the wetting
+  current source, above `THRES_COMP`).
+
+`Tic_ReadInputs()` inverts this once at the driver boundary so its output
+(and everything built on top of it — `di_service.c`, the Modbus DI
+registers) uses the board's logical convention: **bit=1 means DI active /
+contact closed / LED lit**. No other module re-derives or re-inverts
+polarity.
+
 ## Bring-up sequence (continuous mode)
 1. Wait ≥ 45 µs after VDD valid (`tINITIATION`) before first SPI.
 2. READ `DEVICE_ID`; require MAJOR == 0x12.
 3. WRITE `CONFIG.RESET=1` (software reset); wait; READ `INT_STAT` to clear POR.
 4. WRITE `IN_EN` = 0xFFFFFF (enable all 24 inputs).
-5. (HW bring-up) set `CS_SELECT`, `WC_CFG0/1`, `THRES_COMP` for switch-to-GND.
+5. Switch-to-GND analog front-end (implemented in `Tic_Configure()`,
+   §10.2.2 design example), written while `TRIGGER=0`:
+   - `CS_SELECT = 0x000000` — all 24 inputs = current source (CSO), required
+     for switch-to-GND.
+   - `WC_CFG0 = 0x924924`, `WC_CFG1 = 0x124924` — 10 mA (typ.) wetting
+     current on every input group (code `0x4` per 3-bit field), auto-scale
+     to 2 mA on steady closure left **enabled** (datasheet reset default,
+     `AUTO_SCALE_DIS_CSO/CSI` = 0).
+   - `THRES_COMP = 0x000000` — 2 V comparator threshold (reset default);
+     adequate because a closed contact sits near GND and an open contact is
+     pulled toward `VS` by the wetting current, both well clear of 2 V.
+   - `Tic_VerifyConfiguration()` reads all four registers back and fails
+     configuration if any write did not stick.
 6. WRITE `CONFIG`: POLL_EN=0 (continuous), INT_CONFIG=0 (static), TRIGGER=1.
 7. Wait `tSTARTUP` (200–400 µs); first `INT_N` asserts after first detect cycle.
 8. READ `IN_STAT_COMP` for the 24-bit snapshot; READ `INT_STAT` to clear/release INT.
@@ -77,5 +109,7 @@ Final numbering must be confirmed on hardware during DI bring-up (PR8).
 
 ## Open items (hardware bring-up, not yet done)
 - CS setup/hold timing with hardware NSS must be scope-verified.
-- Wetting current / threshold / CS_SELECT values for switch-to-GND.
-- Final DI numbering confirmation.
+- DI numbering: HIL smoke test (DI2/`LOCK_TEST_CHANNEL` closed contact read
+  back as the sole active DI bit) is consistent with the assumed physical
+  DI N ↔ `IN(N-1)` mapping, but a full 1..24 walk has not been done yet.
+- Debounce/chatter filtering above the raw TIC snapshot (see `06-digital-inputs.md`).

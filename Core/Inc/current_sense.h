@@ -5,11 +5,18 @@
 #include <stdint.h>
 
 /*
- * ADC-based current-sense driver for TPS1H100BQPWPRQ1 CS/SNS (PB2 / ADC1_IN10).
- * Plan Этап 15 / PR11: ADC calibration, DIAG_EN sequencing, polled sampling
- * during a channel pulse and raw->mA conversion. See:
+ * ADC-based current-sense driver for the high-side switch SNS node
+ * (PB2 / ADC1_IN10). Plan Этап 15 / PR11: ADC calibration, DIAG_EN
+ * sequencing, polled sampling during a channel pulse and raw->mA
+ * conversion. See:
  *   docs/hardware-reference/l4-board-io-24/docs/04-master-switch.md
  *   docs/FW_DEVELOPMENT_PLAN.md, Этап 15 / PR11
+ *
+ * CURRENT HIL HARDWARE FACT (2026-08-08): U2 top marking is `1HC100Q`; SNS
+ * is connected to PB2 with 1.2 kOhm to GND. Raw ADC telemetry is usable for
+ * distinguishing normal current from fault-level saturation. The mA values
+ * are provisional until the exact SNS ratio is re-confirmed; raw ADC fields
+ * in CurrentSensePulseStats are the preferred PCB-tuning evidence.
  *
  * Ownership: this module only reads PB2/ADC1 and drives DIAG_EN. It never
  * touches EN_LO/EN_HI/MASTER_SW_EN; those stay owned by channel_output.c.
@@ -23,7 +30,16 @@ typedef struct
   uint16_t i_min_ma;     /* Lowest sample of the pulse (0 if no samples). */
   uint16_t i_mean_ma;    /* Arithmetic mean over the pulse. */
   uint16_t i_stddev_ma;  /* Population standard deviation over the pulse. */
+  uint16_t raw_first;    /* First accepted raw ADC sample after settle skip. */
+  uint16_t raw_last;     /* Last accepted raw ADC sample. */
+  uint16_t raw_min;      /* Lowest accepted raw ADC sample. */
+  uint16_t raw_max;      /* Highest accepted raw ADC sample. */
+  uint16_t raw_mean;     /* Arithmetic mean of accepted raw ADC samples. */
+  uint16_t raw_stddev;   /* Population standard deviation of raw ADC samples. */
   uint16_t sample_count; /* Number of samples folded into this record. */
+  uint16_t saturation_count;   /* Accepted samples at/above CS_ADC_SATURATION_RAW. */
+  uint16_t settle_skip_count;  /* Samples intentionally skipped before settle. */
+  uint16_t adc_error_count;    /* ADC read failures during the pulse. */
   bool     saturated;    /* At least one sample pinned near ADC full-scale:
                            * treated as TPS1H100 fault-level per HW contract. */
   bool     valid;        /* false until a pulse has completed at least once. */
@@ -65,5 +81,21 @@ void CurrentSense_GetLastPulseStats(CurrentSensePulseStats *out);
 /* true if the last completed pulse saturated the ADC (fault-level per the
  * TPS1H100 CS/SNS contract: 04-master-switch.md). */
 bool CurrentSense_LastPulseWasFaultLevel(void);
+
+/* true while the currently accumulating pulse has already observed at least
+ * one fault-level/saturated ADC sample. Intended for immediate pulse cutoff
+ * in channel_output.c; final classification still uses EndPulse() stats. */
+bool CurrentSense_ActivePulseIsFaultLevel(void);
+
+/* True after any pulse since boot reached the CS/SNS fault-level threshold.
+ * Cleared only by CurrentSense_Init() after reset. */
+bool CurrentSense_HasShortCircuit(void);
+
+/*
+ * true for the current `1HC100Q`/SNS HIL hardware variant. Kept as a function
+ * so future board revisions can make this config- or hardware-detection
+ * driven without changing diagnostics call sites.
+ */
+bool CurrentSense_IsHardwareSupported(void);
 
 #endif /* CURRENT_SENSE_H */

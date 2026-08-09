@@ -18,6 +18,12 @@ extern SPI_HandleTypeDef hspi1;
 /* INT_N event flag, written from EXTI ISR only. */
 static volatile bool tic_event_pending = false;
 static bool tic_configured = false;
+static uint32_t tic_config_fail_stage = 0U;
+/* Debug-only: last raw 32-bit SPI response frame (before parity check),
+ * captured unconditionally in tic_xfer(). Not part of the public API;
+ * inspected via SWD memory read during bring-up triage. */
+volatile uint32_t g_tic_last_rx_frame = 0U;
+volatile uint32_t g_tic_xfer_count = 0U;
 
 /* ------------------------------------------------------------------------- */
 /* Pure protocol primitives live in tic_frame.c (HAL-free, host-testable):    */
@@ -60,6 +66,9 @@ static TicStatus tic_xfer(uint32_t tx_frame, uint32_t *rx_frame)
 
   uint32_t frame = ((uint32_t)rx[0] << 24) | ((uint32_t)rx[1] << 16) |
                    ((uint32_t)rx[2] << 8) | (uint32_t)rx[3];
+
+  g_tic_last_rx_frame = frame;
+  g_tic_xfer_count++;
 
   /* SO uses odd parity over the full 32-bit word. */
   if ((tic_popcount(frame) & 1U) == 0U)
@@ -143,6 +152,11 @@ bool Tic_IsConfigured(void)
   return tic_configured;
 }
 
+uint32_t Tic_GetConfigFailStage(void)
+{
+  return tic_config_fail_stage;
+}
+
 /*
  * INT_N is active-low; the production EXTI edge is FALLING. Both callbacks are
  * kept so the flag is captured regardless of the configured edge. The ISR does
@@ -173,19 +187,38 @@ TicStatus Tic_Configure(void)
   uint32_t val = 0U;
 
   tic_configured = false;
+  tic_config_fail_stage = 0U;
 
-  /* Ensure the device is awake. EN/WAKE assumed active-high; verify on HW. */
-  HAL_GPIO_WritePin(TIC_EN_WAKE_GPIO_Port, TIC_EN_WAKE_Pin, GPIO_PIN_SET);
+  /*
+   * Wake the device. EN/WAKE is active-LOW on this board (confirmed on
+   * hardware: driving it HIGH left the TIC10024-Q1 unresponsive -- every
+   * SPI transaction read back an all-zero frame with bad parity, i.e. no
+   * device on the bus at all. Driving it LOW produces valid, odd-parity
+   * responses immediately). The original "assumed active-high" comment was
+   * wrong; do not flip this back without re-verifying on a scope.
+   */
+  HAL_GPIO_WritePin(TIC_EN_WAKE_GPIO_Port, TIC_EN_WAKE_Pin, GPIO_PIN_RESET);
   HAL_Delay(1U);   /* >> tINITIATION (45 us) */
 
   /* 1) Identify the device. */
-  if (Tic_ReadRegister(TIC_REG_DEVICE_ID, &val) != TIC_OK)
   {
-    return TIC_ERROR;
+    TicStatus id_st = Tic_ReadRegister(TIC_REG_DEVICE_ID, &val);
+    if (id_st != TIC_OK)
+    {
+      /* Encode which TicStatus caused the failure (see TicStatus enum in
+       * tic10x24.h) so a comm failure (parity/timeout) is distinguishable
+       * from a device that answered but did not identify correctly. */
+      tic_config_fail_stage = 10U + (uint32_t)id_st;
+      return TIC_ERROR;
+    }
   }
   if (((val >> TIC_DEVICE_ID_MAJOR_SHIFT) & TIC_DEVICE_ID_MAJOR_MASK) !=
       TIC_DEVICE_ID_MAJOR_VALUE)
   {
+    /* DEVICE_ID answered but MAJOR mismatched; low byte carries the raw
+     * MAJOR field actually read back (bits 10..4) for quick HW triage. */
+    tic_config_fail_stage = 20U +
+        ((val >> TIC_DEVICE_ID_MAJOR_SHIFT) & TIC_DEVICE_ID_MAJOR_MASK);
     return TIC_ERROR;
   }
 
@@ -197,19 +230,54 @@ TicStatus Tic_Configure(void)
   /* 3) Enable all 24 inputs (device idle: TRIGGER=0 after reset). */
   if (Tic_WriteRegister(TIC_REG_IN_EN, TIC_IN_EN_ALL) != TIC_OK)
   {
+    tic_config_fail_stage = 200U;
+    return TIC_ERROR;
+  }
+
+  /*
+   * 3b) Switch-to-GND analog front-end configuration (must be written while
+   * TRIGGER=0, datasheet §10.2.2 step 4). Without this, WC_CFG0/1 stay at
+   * their reset value of 0 mA wetting current: an open switch never gets
+   * pulled above THRES_COMP and IN_STAT_COMP reads 0 for every input
+   * regardless of real field-contact state.
+   */
+  if (Tic_WriteRegister(TIC_REG_CS_SELECT, TIC_CS_SELECT_ALL_SOURCE) != TIC_OK)
+  {
+    tic_config_fail_stage = 201U;
+    return TIC_ERROR;
+  }
+  if (Tic_WriteRegister(TIC_REG_WC_CFG0, TIC_WC_CFG0_10MA_ALL) != TIC_OK)
+  {
+    tic_config_fail_stage = 202U;
+    return TIC_ERROR;
+  }
+  if (Tic_WriteRegister(TIC_REG_WC_CFG1, TIC_WC_CFG1_10MA_ALL) != TIC_OK)
+  {
+    tic_config_fail_stage = 203U;
+    return TIC_ERROR;
+  }
+  if (Tic_WriteRegister(TIC_REG_THRES_COMP, TIC_THRES_COMP_ALL_2V) != TIC_OK)
+  {
+    tic_config_fail_stage = 204U;
     return TIC_ERROR;
   }
 
   /* 4) Continuous mode (POLL_EN=0), static INT (INT_CONFIG=0), start (TRIGGER=1). */
   if (Tic_WriteRegister(TIC_REG_CONFIG, TIC_CONFIG_TRIGGER) != TIC_OK)
   {
+    tic_config_fail_stage = 205U;
     return TIC_ERROR;
   }
   HAL_Delay(1U);   /* > tSTARTUP (200..400 us) */
 
-  /* 5) Verify configuration read-back. */
+  /* 5) Verify configuration read-back. Tic_VerifyConfiguration() sets a more
+   * specific tic_config_fail_stage (210..216) on failure. */
   if (Tic_VerifyConfiguration() != TIC_OK)
   {
+    if (tic_config_fail_stage == 0U)
+    {
+      tic_config_fail_stage = 206U;
+    }
     return TIC_ERROR;
   }
 
@@ -218,6 +286,7 @@ TicStatus Tic_Configure(void)
   tic_event_pending = false;
 
   tic_configured = true;
+  tic_config_fail_stage = 0U;
   return TIC_OK;
 }
 
@@ -225,24 +294,60 @@ TicStatus Tic_VerifyConfiguration(void)
 {
   uint32_t in_en = 0U;
   uint32_t config = 0U;
+  uint32_t cs_select = 0U;
+  uint32_t wc_cfg0 = 0U;
+  uint32_t wc_cfg1 = 0U;
+  uint32_t thres_comp = 0U;
 
   if (Tic_ReadRegister(TIC_REG_IN_EN, &in_en) != TIC_OK)
   {
+    tic_config_fail_stage = 210U;
     return TIC_ERROR;
   }
   if ((in_en & 0x00FFFFFFUL) != TIC_IN_EN_ALL)
   {
+    tic_config_fail_stage = 210U;
+    return TIC_ERROR;
+  }
+
+  /* Read back the switch-to-GND wetting-current / threshold configuration
+   * written in Tic_Configure() step 3b, so a partial/failed write is caught
+   * here rather than silently producing an all-zero DI snapshot later. */
+  if ((Tic_ReadRegister(TIC_REG_CS_SELECT, &cs_select) != TIC_OK) ||
+      ((cs_select & 0x00FFFFFFUL) != TIC_CS_SELECT_ALL_SOURCE))
+  {
+    tic_config_fail_stage = 211U;
+    return TIC_ERROR;
+  }
+  if ((Tic_ReadRegister(TIC_REG_WC_CFG0, &wc_cfg0) != TIC_OK) ||
+      ((wc_cfg0 & 0x00FFFFFFUL) != TIC_WC_CFG0_10MA_ALL))
+  {
+    tic_config_fail_stage = 212U;
+    return TIC_ERROR;
+  }
+  if ((Tic_ReadRegister(TIC_REG_WC_CFG1, &wc_cfg1) != TIC_OK) ||
+      ((wc_cfg1 & 0x001FFFFFUL) != (TIC_WC_CFG1_10MA_ALL & 0x001FFFFFUL)))
+  {
+    tic_config_fail_stage = 213U;
+    return TIC_ERROR;
+  }
+  if ((Tic_ReadRegister(TIC_REG_THRES_COMP, &thres_comp) != TIC_OK) ||
+      ((thres_comp & 0x00FFFFFFUL) != TIC_THRES_COMP_ALL_2V))
+  {
+    tic_config_fail_stage = 214U;
     return TIC_ERROR;
   }
 
   if (Tic_ReadRegister(TIC_REG_CONFIG, &config) != TIC_OK)
   {
+    tic_config_fail_stage = 215U;
     return TIC_ERROR;
   }
   /* TRIGGER must be set; POLL_EN must be clear (continuous mode). */
   if (((config & TIC_CONFIG_TRIGGER) == 0U) ||
       ((config & TIC_CONFIG_POLL_EN) != 0U))
   {
+    tic_config_fail_stage = 216U;
     return TIC_ERROR;
   }
   return TIC_OK;
@@ -269,7 +374,22 @@ TicStatus Tic_ReadInputs(uint32_t *inputs_24)
   st = Tic_ReadRegister(TIC_REG_IN_STAT_COMP, &val);
   if (inputs_24 != NULL)
   {
-    *inputs_24 = (st == TIC_OK) ? (val & 0x00FFFFFFUL) : 0U;
+    if (st == TIC_OK)
+    {
+      /*
+       * IN_STAT_COMP bit=1 means "INx above THRES_COMP", i.e. switch OPEN
+       * for this board's switch-to-GND wiring with CSO wetting current
+       * (06-digital-inputs.md). The board's DI/LED convention is the
+       * opposite: LED lit == contact closed to GND == DI logical 1. Invert
+       * once, here at the driver boundary, so every caller (di_service.c,
+       * Modbus register map) already works in the logical convention.
+       */
+      *inputs_24 = (~val) & TIC_IN_EN_ALL;
+    }
+    else
+    {
+      *inputs_24 = 0U;
+    }
   }
   return st;
 }

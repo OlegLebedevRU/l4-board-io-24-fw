@@ -51,13 +51,13 @@
 | 0x0006 | R | NODE_ADDR | текущий адрес 1…16 |
 | 0x0007 | R | CHANNEL_COUNT | всегда `24` |
 | 0x0008 | R | DI_COUNT | всегда `24` |
-| 0x0009 | R | CAPABILITIES | bit0=double pulse, bit1=DI events, bit2=current sense |
+| 0x0009 | R | CAPABILITIES | bit0=double pulse, bit1=DI events, bit2=current sense. Для текущего HIL-варианта `1HC100Q`/`SNS` bit2 установлен (`CAPABILITIES=0x0006`): raw `SNS` telemetry доступна, насыщение ADC классифицируется как `OVERCURRENT` |
 | 0x000A | R | UPTIME_HI | старшие 16 бит uptime, с |
 | 0x000B | R | UPTIME_LO | младшие 16 бит uptime, с |
 | 0x000C | R | STATUS_FLAGS | сводный статус узла |
 | 0x000D | R | ACTIVE_CHANNEL | `0` если нет активного канала |
 | 0x000E | R | LAST_ERROR | последний код ошибки |
-| 0x000F | R | RESERVED | резерв |
+| 0x000F | R | TIC_CONFIG_FAIL_STAGE | `0` = TIC10024-Q1 bring-up OK; non-zero = last failed step in `Tic_Configure()`/`Tic_VerifyConfiguration()` (see `tic10x24.c` for the code table); bring-up diagnostics aid, not a stable protocol contract |
 
 `STATUS_FLAGS`:
 
@@ -69,7 +69,7 @@
 | 3 | DI verify warning latched |
 | 4 | master switch fault latched |
 | 5 | config dirty |
-| 6 | reserved |
+| 6 | DI fault (TIC10024-Q1 not configured / DI snapshot untrusted) |
 | 7 | channel out_of_service present |
 | 8..15 | резерв |
 
@@ -92,7 +92,7 @@
 | 0x010C | R | LAST_PULSE_CURRENT | mA/LSB | пик по SNS за последний импульс |
 | 0x010D | R | LAST_PULSE_TIME | ms | фактическая длительность |
 | 0x010E | R | LAST_PULSE_FLAGS | bitfield | завершение, fault, abort |
-| 0x010F | R | RESERVED |  | резерв |
+| 0x010F | R | LAST_PULSE_SAMPLE_COUNT | count | число принятых ADC-отсчётов после settle-skip |
 | 0x0110 | R | LAST_PULSE_I_MEAN_MA | mA | средний ток на полке последнего импульса |
 | 0x0111 | R | LAST_PULSE_I_STDDEV_MA | mA | стандартное отклонение тока на полке |
 | 0x0112 | R | LAST_PULSE_I_MINMAX_MA | packed | `I_min`/`I_max` в одном регистре |
@@ -100,6 +100,15 @@
 | 0x0114 | R | LAST_PULSE_DI_EXPECTED_STATE | bitfield | ожидаемое состояние привязанного DI |
 | 0x0115 | R | LAST_PULSE_VERIFY_FLAGS | bitfield | результат верификации `Open + verify` |
 | 0x0116 | R | LAST_PULSE_DI_SEQ | count | `seq` DI-события, связанного с импульсом |
+| 0x0117 | R | LAST_PULSE_RAW_MEAN | ADC code | среднее сырого `SNS` за принятые отсчёты |
+| 0x0118 | R | LAST_PULSE_RAW_STDDEV | ADC code | stddev сырого `SNS` |
+| 0x0119 | R | LAST_PULSE_RAW_MIN | ADC code | минимум сырого `SNS` |
+| 0x011A | R | LAST_PULSE_RAW_MAX | ADC code | максимум сырого `SNS` |
+| 0x011B | R | LAST_PULSE_RAW_FIRST | ADC code | первый принятый raw-отсчёт после settle-skip |
+| 0x011C | R | LAST_PULSE_RAW_LAST | ADC code | последний принятый raw-отсчёт |
+| 0x011D | R | LAST_PULSE_SAT_COUNT | count | число отсчётов `>= CS_ADC_SATURATION_RAW` |
+| 0x011E | R | LAST_PULSE_SETTLE_SKIPS | count | сколько первых отсчётов было отброшено как settle |
+| 0x011F | R | LAST_PULSE_HIL_SAMPLE_COUNT | count | дублирует число принятых отсчётов для HIL-блока |
 
 `LAST_PULSE_VERIFY_FLAGS`:
 
@@ -191,7 +200,7 @@
 | 0x0320 | RW | DIAG_CMD_CHANNEL | index | канал `1…24` для диагностики |
 | 0x0321 | RW | DIAG_CMD_T_TEST_MS | ms | длительность теста, ограничивается `DIAG_T_TEST_MAX_MS` |
 | 0x0322 | RW | DIAG_CMD_OPTIONS | bitfield | bit0=start, bit1=sweep_all, bit2=calibrate |
-| 0x0323 | R | DIAG_RESULT_STATUS | code | `OK/OPEN/SHORT/OVERCURRENT/DEGRADED/NOT_CALIBRATED` |
+| 0x0323 | R | DIAG_RESULT_STATUS | code | `OK/OPEN/SHORT/OVERCURRENT/DEGRADED/NOT_CALIBRATED/TIMEOUT/INTERNAL_ERROR/SENSOR_UNAVAILABLE`; `SENSOR_UNAVAILABLE` используется только для вариантов платы без usable analog SNS/current-sense. На текущем HIL-варианте `1HC100Q`/`SNS` насыщение ADC (`DIAG_FLAG_SATURATED`) даёт `OVERCURRENT` |
 | 0x0324 | R | DIAG_RESULT_I_MEASURED_MA | mA | измеренный ток тест-импульса |
 | 0x0325 | R | DIAG_RESULT_I_BASELINE_MA | mA | baseline тока канала |
 | 0x0326 | R | DIAG_RESULT_FLAGS | bitfield | FAULT, watchdog cutoff и служебные признаки |

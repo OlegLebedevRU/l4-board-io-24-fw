@@ -11,8 +11,8 @@
     "channel_count": 24,
     "di_count": 24,
     "capabilities": 6,
-    "last_seen_utc": "2026-07-12T09:34:59.570443+00:00",
-    "last_cmd_seq": 1
+    "last_seen_utc": "2026-08-09T12:15:28.239396+00:00",
+    "last_cmd_seq": 7
   },
   "last_scan": {
     "port": "COM7",
@@ -35,6 +35,6 @@
         "capabilities_hex": "0x0006"
       }
     ],
-    "scanned_at_utc": "2026-07-12T09:27:18.568476+00:00"
+    "scanned_at_utc": "2026-08-09T12:14:33.771889+00:00"
   }
 }

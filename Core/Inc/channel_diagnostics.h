@@ -29,7 +29,11 @@ typedef enum
   DIAG_STATUS_DEGRADED,
   DIAG_STATUS_NOT_CALIBRATED,
   DIAG_STATUS_TIMEOUT,
-  DIAG_STATUS_INTERNAL_ERROR
+  DIAG_STATUS_INTERNAL_ERROR,
+  /* Reported only on board variants where CurrentSense_IsHardwareSupported()
+   * is false; avoids fabricating OK/OPEN/DEGRADED/OVERCURRENT when analog SNS
+   * telemetry is not usable. */
+  DIAG_STATUS_SENSOR_UNAVAILABLE
 } DiagStatus;
 
 /* DIAG_RESULT_FLAGS bits (protocol 0x0326). */
@@ -47,6 +51,11 @@ void Diagnostics_Init(void);
  * sequencing on top of Channel_Task(). Call once per main-loop pass, after
  * Channel_Task(). */
 void Diagnostics_Task(void);
+
+/* Cancel queued test/sweep/calibration steps. An already active pulse must be
+ * stopped separately through Channel_Abort() so its normal flyback sequence
+ * is preserved. */
+void Diagnostics_Cancel(void);
 
 /*
  * Start a single-channel diagnostic test. test_ms is clamped to
@@ -75,5 +84,28 @@ uint16_t   Diagnostics_GetLastFlags(void);
 /* Compile-time diagnostic pulse ceiling (DIAG_T_TEST_MAX_MS), exposed
  * read-only for the protocol (0x0327). */
 uint16_t Diagnostics_GetMaxTestMs(void);
+
+/*
+ * Per-channel "solenoid/lock present" map derived from the latest diagnostic
+ * pulse on each channel (single test, sweep or calibration). Bit (channel-1):
+ *   PresentMask : last test drew i_mean_ma >= DIAG_OPEN_THRESHOLD_MA, i.e. a
+ *                 real load (solenoid coil) is wired to that channel.
+ *   FaultMask   : last test hit fault-level CS/SNS (short/overcurrent) on
+ *                 that channel.
+ * A channel never tested since boot/Diagnostics_Init() reads 0 in both masks.
+ * Bit 0 = physical channel 1 ... bit 23 = physical channel 24.
+ *
+ * On the current 1HC100Q/SNS HIL hardware variant CurrentSense_IsHardwareSupported()
+ * is true, so these masks are meaningful: saturated/fault-level SNS should
+ * classify as DIAG_STATUS_OVERCURRENT and appear in FaultMask.
+ */
+uint32_t Diagnostics_GetLockPresentMask(void);
+uint32_t Diagnostics_GetLockFaultMask(void);
+
+/* Per-channel last diagnostic status / measured mean current, physical
+ * channel 1..24. An out-of-range channel returns DIAG_STATUS_INTERNAL_ERROR
+ * / 0. A channel never tested reads DIAG_STATUS_NOT_CALIBRATED / 0. */
+DiagStatus Diagnostics_GetChannelStatus(uint8_t physical_channel);
+uint16_t   Diagnostics_GetChannelMeasuredMa(uint8_t physical_channel);
 
 #endif /* CHANNEL_DIAGNOSTICS_H */

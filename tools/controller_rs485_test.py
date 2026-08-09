@@ -30,9 +30,11 @@ REG_CMD_BLOCK_START = 0x0105
 REG_CMD_BLOCK_COUNT = 0x0003
 REG_MAX_PULSE_MS = 0x010A
 REG_LAST_PULSE_BLOCK1_START = 0x010C
-REG_LAST_PULSE_BLOCK1_COUNT = 0x0003
+REG_LAST_PULSE_BLOCK1_COUNT = 0x0004
 REG_LAST_PULSE_BLOCK2_START = 0x0110
 REG_LAST_PULSE_BLOCK2_COUNT = 0x0003
+REG_LAST_PULSE_HIL_BLOCK_START = 0x0117
+REG_LAST_PULSE_HIL_BLOCK_COUNT = 0x0009
 REG_DI_STATE_START = 0x0200
 REG_DI_STATE_COUNT = 0x0004
 REG_MASTER_FAULT_FLAGS = 0x0300
@@ -42,6 +44,14 @@ REG_WATCHDOG_RESET_COUNT = 0x030B
 REG_LAST_RESET_REASON = 0x030C
 REG_DIAG_BLOCK_START = 0x0320
 REG_DIAG_BLOCK_COUNT = 0x0008
+REG_DIAG_CMD_CHANNEL = 0x0320
+REG_DIAG_CMD_T_TEST_MS = 0x0321
+REG_DIAG_CMD_OPTIONS = 0x0322
+REG_DIAG_LOCK_PRESENT_START = 0x0328
+REG_DIAG_LOCK_PRESENT_COUNT = 0x0004  # LOCK_PRESENT_LO/HI, LOCK_FAULT_LO/HI
+DIAG_OPT_START = 0x0001
+DIAG_OPT_SWEEP_ALL = 0x0002
+DIAG_OPT_CALIBRATE = 0x0004
 REG_CONFIG_BLOCK_START = 0x0400
 REG_CONFIG_BLOCK_COUNT = 0x0007
 REG_DI_VERIFY_BLOCK_START = 0x0420
@@ -69,6 +79,7 @@ DIAG_STATUS_NAMES = {
     5: "NOT_CALIBRATED",
     6: "TIMEOUT",
     7: "INTERNAL_ERROR",
+    8: "SENSOR_UNAVAILABLE",
 }
 
 RESET_REASON_BITS = {
@@ -326,6 +337,7 @@ def decode_status_flags(value: int) -> dict[str, bool]:
         "di_verify_warning_latched": bool(value & (1 << 3)),
         "master_switch_fault_latched": bool(value & (1 << 4)),
         "config_dirty": bool(value & (1 << 5)),
+        "di_fault": bool(value & (1 << 6)),
         "channel_out_of_service_present": bool(value & (1 << 7)),
     }
 
@@ -351,6 +363,51 @@ def decode_minmax_current(value: int) -> dict[str, int]:
     return {
         "i_min_ma_approx": ((value >> 8) & 0xFF) * 10,
         "i_max_ma_approx": (value & 0xFF) * 10,
+    }
+
+
+def decode_hil_telemetry(registers: list[int]) -> dict[str, Any]:
+    if len(registers) != REG_LAST_PULSE_HIL_BLOCK_COUNT:
+        raise ValueError(
+            f"Expected {REG_LAST_PULSE_HIL_BLOCK_COUNT} HIL telemetry registers, got {len(registers)}"
+        )
+    saturation_count = registers[6]
+    sample_count = registers[8]
+    return {
+        "registers": {
+            "raw_mean": registers[0],
+            "raw_stddev": registers[1],
+            "raw_min": registers[2],
+            "raw_max": registers[3],
+            "raw_first": registers[4],
+            "raw_last": registers[5],
+            "saturation_count": saturation_count,
+            "settle_skip_count": registers[7],
+            "sample_count": sample_count,
+        },
+        "raw_span": max(0, registers[3] - registers[2]),
+        "saturation_ratio": (float(saturation_count) / float(sample_count)) if sample_count else 0.0,
+    }
+
+
+def decode_lock_masks(registers: list[int]) -> dict[str, Any]:
+    if len(registers) != 4:
+        raise ValueError(f"Expected 4 lock-map registers, got {len(registers)}")
+    present_mask = registers[0] | ((registers[1] & 0xFF) << 16)
+    fault_mask = registers[2] | ((registers[3] & 0xFF) << 16)
+    present_channels = [index + 1 for index in range(24) if (present_mask >> index) & 0x1]
+    fault_channels = [index + 1 for index in range(24) if (fault_mask >> index) & 0x1]
+    return {
+        "registers": {
+            "lock_present_lo": registers[0],
+            "lock_present_hi": registers[1],
+            "lock_fault_lo": registers[2],
+            "lock_fault_hi": registers[3],
+        },
+        "present_mask_hex": f"0x{present_mask:06X}",
+        "fault_mask_hex": f"0x{fault_mask:06X}",
+        "locks_connected": present_channels,
+        "locks_fault": fault_channels,
     }
 
 
@@ -578,6 +635,7 @@ def run_pulse_lock2(args: argparse.Namespace, store: ContextStore) -> dict[str, 
             max_pulse = client.read_holding(address, REG_MAX_PULSE_MS, 1)[0]
             pulse_stats_1 = client.read_holding(address, REG_LAST_PULSE_BLOCK1_START, REG_LAST_PULSE_BLOCK1_COUNT)
             pulse_stats_2 = client.read_holding(address, REG_LAST_PULSE_BLOCK2_START, REG_LAST_PULSE_BLOCK2_COUNT)
+            pulse_hil = client.read_holding(address, REG_LAST_PULSE_HIL_BLOCK_START, REG_LAST_PULSE_HIL_BLOCK_COUNT)
             device_info = decode_device_info(client.read_holding(address, REG_DEVICE_INFO_START, REG_DEVICE_INFO_COUNT))
     except serial.SerialException as exc:
         raise SystemExit(f"Не удалось открыть {port}: {exc}") from exc
@@ -604,10 +662,12 @@ def run_pulse_lock2(args: argparse.Namespace, store: ContextStore) -> dict[str, 
             "actual_time_ms": pulse_stats_1[1],
             "flags": pulse_stats_1[2],
             "flags_decoded": decode_pulse_flags(pulse_stats_1[2]),
+            "sample_count": pulse_stats_1[3],
             "current_mean_ma": pulse_stats_2[0],
             "current_stddev_ma": pulse_stats_2[1],
             "current_minmax_raw": pulse_stats_2[2],
             "current_minmax_decoded": decode_minmax_current(pulse_stats_2[2]),
+            "hil_telemetry": decode_hil_telemetry(pulse_hil),
         },
         "wait_after_s": wait_after_s,
         "timestamp_utc": utc_now(),
@@ -641,6 +701,9 @@ def run_diagnostics(args: argparse.Namespace, store: ContextStore) -> dict[str, 
                     "last_pulse_block_2": safe_read_block(
                         client, address, FC_READ_HOLDING, REG_LAST_PULSE_BLOCK2_START, REG_LAST_PULSE_BLOCK2_COUNT
                     ),
+                    "last_pulse_hil_block": safe_read_block(
+                        client, address, FC_READ_HOLDING, REG_LAST_PULSE_HIL_BLOCK_START, REG_LAST_PULSE_HIL_BLOCK_COUNT
+                    ),
                     "master_fault_flags": safe_read_block(client, address, FC_READ_HOLDING, REG_MASTER_FAULT_FLAGS, 1),
                     "master_current": safe_read_block(client, address, FC_READ_HOLDING, REG_MASTER_CURRENT_MA, 1),
                     "master_current_peak": safe_read_block(client, address, FC_READ_HOLDING, REG_MASTER_CURRENT_PEAK_MA, 1),
@@ -650,6 +713,9 @@ def run_diagnostics(args: argparse.Namespace, store: ContextStore) -> dict[str, 
                     "config_block": safe_read_block(client, address, FC_READ_HOLDING, REG_CONFIG_BLOCK_START, REG_CONFIG_BLOCK_COUNT),
                     "di_verify_block": safe_read_block(
                         client, address, FC_READ_HOLDING, REG_DI_VERIFY_BLOCK_START, REG_DI_VERIFY_BLOCK_COUNT
+                    ),
+                    "lock_map": safe_read_block(
+                        client, address, FC_READ_HOLDING, REG_DIAG_LOCK_PRESENT_START, REG_DIAG_LOCK_PRESENT_COUNT
                     ),
                 },
                 "timestamp_utc": utc_now(),
@@ -676,7 +742,310 @@ def run_diagnostics(args: argparse.Namespace, store: ContextStore) -> dict[str, 
         value = reset_block["values"][0]
         report["last_reset_reason_decoded"] = decode_reset_reason_bits(value)
 
+    lock_block = report["implemented_blocks"]["lock_map"]
+    if lock_block.get("ok") and len(lock_block.get("values", [])) == REG_DIAG_LOCK_PRESENT_COUNT:
+        report["decoded_lock_map"] = decode_lock_masks(lock_block["values"])
+
+    pulse_block_1 = report["implemented_blocks"]["last_pulse_block_1"]
+    pulse_block_2 = report["implemented_blocks"]["last_pulse_block_2"]
+    pulse_hil_block = report["implemented_blocks"]["last_pulse_hil_block"]
+    if (
+        pulse_block_1.get("ok")
+        and len(pulse_block_1.get("values", [])) == REG_LAST_PULSE_BLOCK1_COUNT
+        and pulse_block_2.get("ok")
+        and len(pulse_block_2.get("values", [])) == REG_LAST_PULSE_BLOCK2_COUNT
+    ):
+        decoded_last_pulse = {
+            "current_peak_ma": pulse_block_1["values"][0],
+            "actual_time_ms": pulse_block_1["values"][1],
+            "flags": pulse_block_1["values"][2],
+            "flags_decoded": decode_pulse_flags(pulse_block_1["values"][2]),
+            "sample_count": pulse_block_1["values"][3],
+            "current_mean_ma": pulse_block_2["values"][0],
+            "current_stddev_ma": pulse_block_2["values"][1],
+            "current_minmax_raw": pulse_block_2["values"][2],
+            "current_minmax_decoded": decode_minmax_current(pulse_block_2["values"][2]),
+        }
+        if pulse_hil_block.get("ok") and len(pulse_hil_block.get("values", [])) == REG_LAST_PULSE_HIL_BLOCK_COUNT:
+            decoded_last_pulse["hil_telemetry"] = decode_hil_telemetry(pulse_hil_block["values"])
+        report["decoded_last_pulse"] = decoded_last_pulse
+
     store.update_active(address=address, port=port, baudrate=baudrate)
+    return report
+
+
+def run_lock_map(args: argparse.Namespace, store: ContextStore) -> dict[str, Any]:
+    """
+    Запускает диагностический sweep всех 24 каналов (та же короткая проба
+    тока, что и обычная диагностика, никакой отдельной "TIC-флоу") и читает
+    агрегированную карту подключённых соленоидов/замков по фактическому
+    профилю тока (REG_DIAG_LOCK_PRESENT_LO/HI, REG_DIAG_LOCK_FAULT_LO/HI).
+    """
+    context = store.load()
+    port, baudrates = resolve_connection_args(args, context)
+    address = resolve_address(args, context)
+    baudrate = baudrates[0]
+    t_test_ms = int(getattr(args, "t_test_ms", 5))
+    settle_s = float(getattr(args, "settle_s", 1.5))
+
+    try:
+        with ModbusSerialClient(port, baudrate, timeout_s=args.timeout) as client:
+            # REG_DIAG_CMD_CHANNEL/_T_TEST_MS/_OPTIONS в одной транзакции.
+            client.write_multiple(
+                address,
+                REG_DIAG_CMD_CHANNEL,
+                [1, t_test_ms, DIAG_OPT_SWEEP_ALL],
+            )
+            time.sleep(settle_s)
+            lock_regs = client.read_holding(address, REG_DIAG_LOCK_PRESENT_START, REG_DIAG_LOCK_PRESENT_COUNT)
+            diag_regs = client.read_holding(address, REG_DIAG_BLOCK_START, REG_DIAG_BLOCK_COUNT)
+    except serial.SerialException as exc:
+        raise SystemExit(f"Не удалось открыть {port}: {exc}") from exc
+
+    decoded_lock = decode_lock_masks(lock_regs)
+    report = {
+        "operation": "lock_map",
+        "port": port,
+        "baudrate": baudrate,
+        "address": address,
+        "t_test_ms": t_test_ms,
+        "settle_s": settle_s,
+        "lock_map": decoded_lock,
+        "diag_block_after_sweep": {
+            "diag_result_status": diag_regs[3],
+            "diag_result_status_name": DIAG_STATUS_NAMES.get(diag_regs[3], f"UNKNOWN_{diag_regs[3]}"),
+            "diag_result_flags": diag_regs[6],
+        },
+        "timestamp_utc": utc_now(),
+    }
+    store.update_active(address=address, port=port, baudrate=baudrate)
+    return report
+
+
+def run_diag_channel(args: argparse.Namespace, store: ContextStore) -> dict[str, Any]:
+    """Run one bounded channel diagnostic pulse and return decoded HIL telemetry."""
+    context = store.load()
+    port, baudrates = resolve_connection_args(args, context)
+    address = resolve_address(args, context)
+    baudrate = baudrates[0]
+    channel = int(args.channel)
+    t_test_ms = int(args.t_test_ms)
+    wait_s = max(0.25, float(t_test_ms) / 1000.0 + float(args.settle_s))
+
+    try:
+        with ModbusSerialClient(port, baudrate, timeout_s=args.timeout) as client:
+            client.write_multiple(
+                address,
+                REG_DIAG_CMD_CHANNEL,
+                [channel, t_test_ms, DIAG_OPT_START],
+            )
+            time.sleep(wait_s)
+            diag_regs = client.read_holding(address, REG_DIAG_BLOCK_START, REG_DIAG_BLOCK_COUNT)
+            pulse_stats_1 = client.read_holding(address, REG_LAST_PULSE_BLOCK1_START, REG_LAST_PULSE_BLOCK1_COUNT)
+            pulse_stats_2 = client.read_holding(address, REG_LAST_PULSE_BLOCK2_START, REG_LAST_PULSE_BLOCK2_COUNT)
+            pulse_hil = client.read_holding(address, REG_LAST_PULSE_HIL_BLOCK_START, REG_LAST_PULSE_HIL_BLOCK_COUNT)
+            fault_flags = client.read_holding(address, REG_MASTER_FAULT_FLAGS, 1)[0]
+            di_snapshot = read_di_snapshot(client, address)
+    except serial.SerialException as exc:
+        raise SystemExit(f"Не удалось открыть {port}: {exc}") from exc
+
+    report = {
+        "operation": "diag_channel",
+        "port": port,
+        "baudrate": baudrate,
+        "address": address,
+        "channel": channel,
+        "t_test_ms": t_test_ms,
+        "wait_s": wait_s,
+        "diag_block": {
+            "diag_cmd_channel": diag_regs[0],
+            "diag_cmd_t_test_ms": diag_regs[1],
+            "diag_cmd_options": diag_regs[2],
+            "diag_result_status": diag_regs[3],
+            "diag_result_status_name": DIAG_STATUS_NAMES.get(diag_regs[3], f"UNKNOWN_{diag_regs[3]}"),
+            "diag_result_i_measured_ma": diag_regs[4],
+            "diag_result_i_baseline_ma": diag_regs[5],
+            "diag_result_flags": diag_regs[6],
+            "diag_t_test_max_ms": diag_regs[7],
+            "raw_registers": diag_regs,
+        },
+        "last_pulse": {
+            "current_peak_ma": pulse_stats_1[0],
+            "actual_time_ms": pulse_stats_1[1],
+            "flags": pulse_stats_1[2],
+            "flags_decoded": decode_pulse_flags(pulse_stats_1[2]),
+            "sample_count": pulse_stats_1[3],
+            "current_mean_ma": pulse_stats_2[0],
+            "current_stddev_ma": pulse_stats_2[1],
+            "current_minmax_raw": pulse_stats_2[2],
+            "current_minmax_decoded": decode_minmax_current(pulse_stats_2[2]),
+            "hil_telemetry": decode_hil_telemetry(pulse_hil),
+        },
+        "master_fault_flags": fault_flags,
+        "di_snapshot": di_snapshot,
+        "timestamp_utc": utc_now(),
+    }
+    store.update_active(address=address, port=port, baudrate=baudrate)
+    return report
+
+
+def classify_boundary_sample(diag: dict[str, Any], pulse: dict[str, Any], di_after: dict[str, Any], channel: int) -> dict[str, Any]:
+    hil = pulse["hil_telemetry"]
+    raw = hil["registers"]
+    status = diag["diag_result_status_name"]
+    measured_ma = int(diag["diag_result_i_measured_ma"])
+    saturated = raw["saturation_count"] > 0 or hil["saturation_ratio"] > 0.0 or status == "OVERCURRENT"
+    di_closed = channel in di_after.get("active_di", [])
+
+    if saturated:
+        state = "SHORT_OR_OVERCURRENT"
+    elif status == "OPEN" or measured_ma < 50:
+        state = "OPEN_NO_SOLENOID"
+    elif status in ("OK", "NOT_CALIBRATED", "DEGRADED"):
+        state = "SOLENOID_PRESENT"
+    elif status == "SENSOR_UNAVAILABLE":
+        state = "SENSOR_UNAVAILABLE"
+    else:
+        state = f"{status}"
+
+    return {
+        "load_state": state,
+        "di_closed": di_closed,
+        "current_ma": measured_ma,
+        "raw_mean": raw["raw_mean"],
+        "raw_max": raw["raw_max"],
+        "saturation_ratio": hil["saturation_ratio"],
+        "sample_count": pulse["sample_count"],
+        "settle_skip_count": raw["settle_skip_count"],
+    }
+
+
+def run_poll_boundary(args: argparse.Namespace, store: ContextStore) -> dict[str, Any]:
+    """Repeated ultra-short per-channel probes with DI before/after snapshots."""
+    context = store.load()
+    port, baudrates = resolve_connection_args(args, context)
+    address = resolve_address(args, context)
+    baudrate = baudrates[0]
+    channels = list(range(int(args.start_channel), int(args.end_channel) + 1))
+    repeats = int(args.repeats)
+    t_test_ms = int(args.t_test_ms)
+    wait_s = max(0.08, float(t_test_ms) / 1000.0 + float(args.settle_s))
+    gap_s = max(0.0, float(args.gap_s))
+
+    results: list[dict[str, Any]] = []
+    try:
+        with ModbusSerialClient(port, baudrate, timeout_s=args.timeout) as client:
+            for channel in channels:
+                channel_results = []
+                for repeat in range(repeats):
+                    di_before = read_di_snapshot(client, address)
+                    client.write_multiple(address, REG_DIAG_CMD_CHANNEL, [channel, t_test_ms, DIAG_OPT_START])
+                    time.sleep(wait_s)
+                    diag_regs = client.read_holding(address, REG_DIAG_BLOCK_START, REG_DIAG_BLOCK_COUNT)
+                    pulse_stats_1 = client.read_holding(address, REG_LAST_PULSE_BLOCK1_START, REG_LAST_PULSE_BLOCK1_COUNT)
+                    pulse_stats_2 = client.read_holding(address, REG_LAST_PULSE_BLOCK2_START, REG_LAST_PULSE_BLOCK2_COUNT)
+                    pulse_hil = client.read_holding(address, REG_LAST_PULSE_HIL_BLOCK_START, REG_LAST_PULSE_HIL_BLOCK_COUNT)
+                    di_after = read_di_snapshot(client, address)
+
+                    diag = {
+                        "diag_result_status": diag_regs[3],
+                        "diag_result_status_name": DIAG_STATUS_NAMES.get(diag_regs[3], f"UNKNOWN_{diag_regs[3]}"),
+                        "diag_result_i_measured_ma": diag_regs[4],
+                        "diag_result_flags": diag_regs[6],
+                    }
+                    pulse = {
+                        "current_peak_ma": pulse_stats_1[0],
+                        "actual_time_ms": pulse_stats_1[1],
+                        "flags": pulse_stats_1[2],
+                        "sample_count": pulse_stats_1[3],
+                        "current_mean_ma": pulse_stats_2[0],
+                        "current_stddev_ma": pulse_stats_2[1],
+                        "hil_telemetry": decode_hil_telemetry(pulse_hil),
+                    }
+                    summary = classify_boundary_sample(diag, pulse, di_after, channel)
+                    channel_results.append({
+                        "repeat": repeat + 1,
+                        "diag": diag,
+                        "pulse": pulse,
+                        "di_before": di_before,
+                        "di_after": di_after,
+                        "summary": summary,
+                    })
+                    if gap_s > 0.0:
+                        time.sleep(gap_s)
+
+                final = channel_results[-1]["summary"] if channel_results else {}
+                results.append({
+                    "channel": channel,
+                    "final_summary": final,
+                    "samples": channel_results,
+                })
+    except serial.SerialException as exc:
+        raise SystemExit(f"Не удалось открыть {port}: {exc}") from exc
+
+    report = {
+        "operation": "poll_boundary",
+        "port": port,
+        "baudrate": baudrate,
+        "address": address,
+        "channels": channels,
+        "repeats": repeats,
+        "t_test_ms": t_test_ms,
+        "wait_s": wait_s,
+        "gap_s": gap_s,
+        "results": results,
+        "timestamp_utc": utc_now(),
+    }
+    store.update_active(address=address, port=port, baudrate=baudrate)
+    return report
+
+
+def run_calibrate_current(args: argparse.Namespace, store: ContextStore) -> dict[str, Any]:
+    """
+    Запускает реальный импульс замка 2 (тот же pulse-lock2, никакого
+    отдельного тестового флоу) и по факту сравнивает зарегистрированный
+    контроллером пиковый ток с эталонным значением (бенч-БП/мультиметр),
+    предлагая множитель CS_CAL_NUM/CS_CAL_DEN для app_config.h.
+    """
+    pulse_args = argparse.Namespace(**vars(args))
+    if getattr(pulse_args, "pulse_ms", None) is None:
+        pulse_args.pulse_ms = 300
+    if not hasattr(pulse_args, "seq"):
+        pulse_args.seq = None
+    pulse_report = run_pulse_lock2(pulse_args, store)
+
+    reported_peak_ma = int(pulse_report["last_pulse"]["current_peak_ma"])
+    reported_mean_ma = int(pulse_report["last_pulse"]["current_mean_ma"])
+    reference_ma = int(getattr(args, "reference_ma", 2000))
+
+    suggestion = None
+    if reported_peak_ma > 0:
+        from fractions import Fraction
+
+        frac = Fraction(reference_ma, reported_peak_ma).limit_denominator(10000)
+        suggestion = {
+            "CS_CAL_NUM": frac.numerator,
+            "CS_CAL_DEN": frac.denominator,
+            "based_on": "current_peak_ma",
+        }
+
+    report = {
+        "operation": "calibrate_current",
+        "port": pulse_report["port"],
+        "baudrate": pulse_report["baudrate"],
+        "address": pulse_report["address"],
+        "reference_ma": reference_ma,
+        "reported_peak_ma": reported_peak_ma,
+        "reported_mean_ma": reported_mean_ma,
+        "suggested_cs_cal": suggestion,
+        "note": (
+            "Впишите CS_CAL_NUM/CS_CAL_DEN в app_config.h (см. комментарий "
+            "у CS_CAL_NUM), пересоберите и перепрошейте, затем повторно "
+            "запустите pulse-lock2/calibrate-current для проверки."
+        ),
+        "pulse": pulse_report,
+        "timestamp_utc": utc_now(),
+    }
     return report
 
 
@@ -694,6 +1063,8 @@ def run_full(args: argparse.Namespace, store: ContextStore) -> dict[str, Any]:
     address = int(context["active_device"]["address"])
     nested = argparse.Namespace(**vars(args))
     nested.address = address
+    nested.pulse_ms = getattr(args, "pulse_ms", 300)
+    nested.seq = getattr(args, "seq", None)
     di_report = run_di(nested, store)
     pulse_report = run_pulse_lock2(nested, store)
     diagnostics_report = run_diagnostics(nested, store)
@@ -749,6 +1120,28 @@ def print_human_summary(report: dict[str, Any]) -> None:
     elif operation == "diagnostics":
         current = report["implemented_blocks"]["master_current"].get("values", [None])[0]
         print(f"Диагностика прочитана. Текущий ток master: {current} мА")
+    elif operation == "lock_map":
+        lm = report["lock_map"]
+        print(f"Карта замков: подключены {lm['locks_connected']}, fault {lm['locks_fault']}")
+    elif operation == "diag_channel":
+        diag = report["diag_block"]
+        pulse = report["last_pulse"]
+        print(
+            f"Диагностика канала {report['channel']}: {diag['diag_result_status_name']}, "
+            f"Imean={diag['diag_result_i_measured_ma']} мА, raw_mean="
+            f"{pulse['hil_telemetry']['registers']['raw_mean']}, samples={pulse['sample_count']}"
+        )
+    elif operation == "poll_boundary":
+        summary = [
+            f"ch{item['channel']}={item['final_summary'].get('load_state')}/DI={'C' if item['final_summary'].get('di_closed') else 'O'}"
+            for item in report["results"]
+        ]
+        print("Boundary polling: " + ", ".join(summary))
+    elif operation == "calibrate_current":
+        print(
+            f"Импульс: пик={report['reported_peak_ma']} мА, эталон={report['reference_ma']} мА, "
+            f"предложено: {report['suggested_cs_cal']}"
+        )
     elif operation == "full":
         hits = report.get("scan", {}).get("hits", [])
         if hits:
@@ -790,6 +1183,50 @@ def build_parser() -> argparse.ArgumentParser:
     pulse.add_argument("--seq", type=int, default=None, help="Явно задать CMD_SEQ; обычно не требуется")
 
     subparsers.add_parser("diagnostics", help="Прочитать диагностику и другие внедрённые регистры MODBUS")
+
+    lock_map = subparsers.add_parser(
+        "lock-map",
+        help="Sweep-диагностика тока всех 24 каналов -> карта подключённых замков/соленоидов",
+    )
+    lock_map.add_argument("--t-test-ms", dest="t_test_ms", type=int, default=1, help="Длительность зонда на канал, мс")
+    lock_map.add_argument(
+        "--settle-s", dest="settle_s", type=float, default=1.5,
+        help="Пауза на завершение sweep всех 24 каналов, с",
+    )
+
+    diag_channel = subparsers.add_parser(
+        "diag-channel",
+        help="Запустить один короткий диагностический импульс на выбранном канале и снять HIL telemetry",
+    )
+    diag_channel.add_argument("channel", type=int, help="Физический канал 1..24")
+    diag_channel.add_argument("--t-test-ms", dest="t_test_ms", type=int, default=1, help="Длительность зонда, мс")
+    diag_channel.add_argument(
+        "--settle-s", dest="settle_s", type=float, default=0.8,
+        help="Пауза перед чтением результата, с",
+    )
+
+    poll_boundary = subparsers.add_parser(
+        "poll-boundary",
+        help="Повторный ultra-short polling scan каналов: open / solenoid / short + DI open/close",
+    )
+    poll_boundary.add_argument("--start-channel", type=int, default=1)
+    poll_boundary.add_argument("--end-channel", type=int, default=24)
+    poll_boundary.add_argument("--repeats", type=int, default=1)
+    poll_boundary.add_argument("--t-test-ms", dest="t_test_ms", type=int, default=1)
+    poll_boundary.add_argument("--settle-s", dest="settle_s", type=float, default=0.08)
+    poll_boundary.add_argument("--gap-s", dest="gap_s", type=float, default=0.02)
+
+    calibrate = subparsers.add_parser(
+        "calibrate-current",
+        help="Импульс замка 2 + расчёт CS_CAL_NUM/DEN под эталонный ток бенч-БП",
+    )
+    calibrate.add_argument("--pulse-ms", type=int, default=300, help="Длительность импульса, мс")
+    calibrate.add_argument("--seq", type=int, default=None, help="Явно задать CMD_SEQ; обычно не требуется")
+    calibrate.add_argument(
+        "--reference-ma", dest="reference_ma", type=int, default=2000,
+        help="Эталонный ток с бенч-БП/мультиметра при открытии замка, мА",
+    )
+
     full = subparsers.add_parser("full", help="Выполнить scan + DI + pulse-lock2 + diagnostics")
     full.add_argument("--start-address", type=int, default=1)
     full.add_argument("--end-address", type=int, default=16)
@@ -808,6 +1245,10 @@ def main() -> int:
         "di": run_di,
         "pulse-lock2": run_pulse_lock2,
         "diagnostics": run_diagnostics,
+        "lock-map": run_lock_map,
+        "diag-channel": run_diag_channel,
+        "poll-boundary": run_poll_boundary,
+        "calibrate-current": run_calibrate_current,
         "full": run_full,
         "self-test": run_self_test,
     }

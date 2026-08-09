@@ -1,0 +1,437 @@
+{
+  "operation": "full",
+  "scan": {
+    "operation": "scan",
+    "port": "COM7",
+    "baudrates_tried": [
+      115200
+    ],
+    "scan_range": [
+      1,
+      16
+    ],
+    "hits": [
+      {
+        "address": 1,
+        "baudrate": 115200,
+        "device_id": 19508,
+        "hw_version": 256,
+        "fw_version": 256,
+        "protocol_version": 256,
+        "node_addr_register": 1,
+        "channel_count": 24,
+        "di_count": 24,
+        "capabilities": 6,
+        "device_id_hex": "0x4C34",
+        "hw_version_hex": "0x0100",
+        "fw_version_hex": "0x0100",
+        "protocol_version_hex": "0x0100",
+        "capabilities_hex": "0x0006"
+      }
+    ],
+    "errors": [],
+    "timestamp_utc": "2026-07-12T11:17:24.480393+00:00",
+    "active_context": {
+      "address": 1,
+      "port": "COM7",
+      "baudrate": 115200,
+      "device_id": 19508,
+      "hw_version": 256,
+      "fw_version": 256,
+      "protocol_version": 256,
+      "node_addr_register": 1,
+      "channel_count": 24,
+      "di_count": 24,
+      "capabilities": 6,
+      "last_seen_utc": "2026-07-12T11:17:24.480745+00:00",
+      "last_cmd_seq": 2
+    }
+  },
+  "di": {
+    "operation": "read_di",
+    "port": "COM7",
+    "baudrate": 115200,
+    "address": 1,
+    "device_info": {
+      "device_id": 19508,
+      "device_id_hex": "0x4C34",
+      "hw_version": 256,
+      "hw_version_text": "1.0",
+      "fw_version": 256,
+      "fw_version_text": "1.0",
+      "protocol_version": 256,
+      "protocol_version_text": "1.0",
+      "serial_hi": 0,
+      "serial_lo": 0,
+      "node_addr": 1,
+      "channel_count": 24,
+      "di_count": 24,
+      "capabilities": 6,
+      "capabilities_hex": "0x0006",
+      "uptime_seconds": 72,
+      "status_flags": 0,
+      "status_flags_hex": "0x0000",
+      "status_flags_decoded": {
+        "master_switch_enabled": false,
+        "pulse_in_progress": false,
+        "di_event_overflow": false,
+        "di_verify_warning_latched": false,
+        "master_switch_fault_latched": false,
+        "config_dirty": false,
+        "di_fault": false,
+        "channel_out_of_service_present": false
+      },
+      "active_channel": 0,
+      "last_error": 0,
+      "last_error_name": "OK",
+      "reserved_000f": 0
+    },
+    "di_snapshot": {
+      "registers": {
+        "di_state_lo": 2,
+        "di_state_hi": 0,
+        "di_change_lo": 0,
+        "di_change_hi": 0
+      },
+      "state_mask_hex": "0x000002",
+      "change_mask_hex": "0x000000",
+      "active_di": [
+        2
+      ],
+      "changed_di": []
+    },
+    "timestamp_utc": "2026-07-12T11:17:24.653965+00:00"
+  },
+  "pulse_lock2": {
+    "operation": "pulse_lock2",
+    "port": "COM7",
+    "baudrate": 115200,
+    "address": 1,
+    "requested_channel": 2,
+    "requested_pulse_ms": 300,
+    "cmd_sequence": 3,
+    "device_info_after": {
+      "device_id": 19508,
+      "device_id_hex": "0x4C34",
+      "hw_version": 256,
+      "hw_version_text": "1.0",
+      "fw_version": 256,
+      "fw_version_text": "1.0",
+      "protocol_version": 256,
+      "protocol_version_text": "1.0",
+      "serial_hi": 0,
+      "serial_lo": 0,
+      "node_addr": 1,
+      "channel_count": 24,
+      "di_count": 24,
+      "capabilities": 6,
+      "capabilities_hex": "0x0006",
+      "uptime_seconds": 73,
+      "status_flags": 0,
+      "status_flags_hex": "0x0000",
+      "status_flags_decoded": {
+        "master_switch_enabled": false,
+        "pulse_in_progress": false,
+        "di_event_overflow": false,
+        "di_verify_warning_latched": false,
+        "master_switch_fault_latched": false,
+        "config_dirty": false,
+        "di_fault": false,
+        "channel_out_of_service_present": false
+      },
+      "active_channel": 0,
+      "last_error": 0,
+      "last_error_name": "OK",
+      "reserved_000f": 0
+    },
+    "command_registers": {
+      "cmd_seq": 3,
+      "cmd_result": 0,
+      "cmd_result_name": "OK",
+      "default_pulse_ms": 300,
+      "max_pulse_ms": 500
+    },
+    "last_pulse": {
+      "current_peak_ma": 18,
+      "actual_time_ms": 300,
+      "flags": 1,
+      "flags_decoded": {
+        "started": true,
+        "aborted": false,
+        "fault": false
+      },
+      "current_mean_ma": 0,
+      "current_stddev_ma": 1,
+      "current_minmax_raw": 1,
+      "current_minmax_decoded": {
+        "i_min_ma_approx": 0,
+        "i_max_ma_approx": 10
+      }
+    },
+    "wait_after_s": 0.44999999999999996,
+    "timestamp_utc": "2026-07-12T11:17:25.341944+00:00"
+  },
+  "diagnostics": {
+    "operation": "diagnostics",
+    "port": "COM7",
+    "baudrate": 115200,
+    "address": 1,
+    "device_info": {
+      "device_id": 19508,
+      "device_id_hex": "0x4C34",
+      "hw_version": 256,
+      "hw_version_text": "1.0",
+      "fw_version": 256,
+      "fw_version_text": "1.0",
+      "protocol_version": 256,
+      "protocol_version_text": "1.0",
+      "serial_hi": 0,
+      "serial_lo": 0,
+      "node_addr": 1,
+      "channel_count": 24,
+      "di_count": 24,
+      "capabilities": 6,
+      "capabilities_hex": "0x0006",
+      "uptime_seconds": 73,
+      "status_flags": 0,
+      "status_flags_hex": "0x0000",
+      "status_flags_decoded": {
+        "master_switch_enabled": false,
+        "pulse_in_progress": false,
+        "di_event_overflow": false,
+        "di_verify_warning_latched": false,
+        "master_switch_fault_latched": false,
+        "config_dirty": false,
+        "di_fault": false,
+        "channel_out_of_service_present": false
+      },
+      "active_channel": 0,
+      "last_error": 0,
+      "last_error_name": "OK",
+      "reserved_000f": 0
+    },
+    "di_snapshot": {
+      "registers": {
+        "di_state_lo": 2,
+        "di_state_hi": 0,
+        "di_change_lo": 0,
+        "di_change_hi": 0
+      },
+      "state_mask_hex": "0x000002",
+      "change_mask_hex": "0x000000",
+      "active_di": [
+        2
+      ],
+      "changed_di": []
+    },
+    "implemented_blocks": {
+      "cmd_state": {
+        "ok": true,
+        "function": "0x03",
+        "start": "0x0105",
+        "count": 3,
+        "values": [
+          3,
+          0,
+          300
+        ],
+        "values_hex": [
+          "0x0003",
+          "0x0000",
+          "0x012C"
+        ]
+      },
+      "max_pulse": {
+        "ok": true,
+        "function": "0x03",
+        "start": "0x010A",
+        "count": 1,
+        "values": [
+          500
+        ],
+        "values_hex": [
+          "0x01F4"
+        ]
+      },
+      "last_pulse_block_1": {
+        "ok": true,
+        "function": "0x03",
+        "start": "0x010C",
+        "count": 3,
+        "values": [
+          18,
+          300,
+          1
+        ],
+        "values_hex": [
+          "0x0012",
+          "0x012C",
+          "0x0001"
+        ]
+      },
+      "last_pulse_block_2": {
+        "ok": true,
+        "function": "0x03",
+        "start": "0x0110",
+        "count": 3,
+        "values": [
+          0,
+          1,
+          1
+        ],
+        "values_hex": [
+          "0x0000",
+          "0x0001",
+          "0x0001"
+        ]
+      },
+      "master_fault_flags": {
+        "ok": true,
+        "function": "0x03",
+        "start": "0x0300",
+        "count": 1,
+        "values": [
+          0
+        ],
+        "values_hex": [
+          "0x0000"
+        ]
+      },
+      "master_current": {
+        "ok": true,
+        "function": "0x03",
+        "start": "0x0302",
+        "count": 1,
+        "values": [
+          0
+        ],
+        "values_hex": [
+          "0x0000"
+        ]
+      },
+      "master_current_peak": {
+        "ok": true,
+        "function": "0x03",
+        "start": "0x0303",
+        "count": 1,
+        "values": [
+          18
+        ],
+        "values_hex": [
+          "0x0012"
+        ]
+      },
+      "watchdog_reset_count": {
+        "ok": true,
+        "function": "0x03",
+        "start": "0x030B",
+        "count": 1,
+        "values": [
+          0
+        ],
+        "values_hex": [
+          "0x0000"
+        ]
+      },
+      "last_reset_reason": {
+        "ok": true,
+        "function": "0x03",
+        "start": "0x030C",
+        "count": 1,
+        "values": [
+          24
+        ],
+        "values_hex": [
+          "0x0018"
+        ]
+      },
+      "diag_block": {
+        "ok": true,
+        "function": "0x03",
+        "start": "0x0320",
+        "count": 8,
+        "values": [
+          0,
+          4,
+          0,
+          5,
+          0,
+          0,
+          0,
+          10
+        ],
+        "values_hex": [
+          "0x0000",
+          "0x0004",
+          "0x0000",
+          "0x0005",
+          "0x0000",
+          "0x0000",
+          "0x0000",
+          "0x000A"
+        ]
+      },
+      "config_block": {
+        "ok": true,
+        "function": "0x03",
+        "start": "0x0400",
+        "count": 7,
+        "values": [
+          4,
+          0,
+          0,
+          0,
+          0,
+          0,
+          12439
+        ],
+        "values_hex": [
+          "0x0004",
+          "0x0000",
+          "0x0000",
+          "0x0000",
+          "0x0000",
+          "0x0000",
+          "0x3097"
+        ]
+      },
+      "di_verify_block": {
+        "ok": true,
+        "function": "0x03",
+        "start": "0x0420",
+        "count": 3,
+        "values": [
+          500,
+          5,
+          50
+        ],
+        "values_hex": [
+          "0x01F4",
+          "0x0005",
+          "0x0032"
+        ]
+      }
+    },
+    "timestamp_utc": "2026-07-12T11:17:25.577378+00:00",
+    "decoded_channel_diagnostics": {
+      "diag_cmd_channel": 0,
+      "diag_cmd_t_test_ms": 4,
+      "diag_cmd_options": 0,
+      "diag_result_status": 5,
+      "diag_result_status_name": "NOT_CALIBRATED",
+      "diag_result_i_measured_ma": 0,
+      "diag_result_i_baseline_ma": 0,
+      "diag_result_flags": 0,
+      "diag_t_test_max_ms": 10
+    },
+    "last_reset_reason_decoded": {
+      "raw": 24,
+      "raw_hex": "0x0018",
+      "active_flags": [
+        "SOFTWARE",
+        "PIN_RESET"
+      ]
+    }
+  },
+  "timestamp_utc": "2026-07-12T11:17:25.703512+00:00"
+}
