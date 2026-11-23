@@ -48,7 +48,7 @@ static bool mock_read(void *ctx, uint16_t address, uint16_t *value)
   return true;
 }
 
-static uint8_t mock_write(void *ctx, uint16_t address, uint16_t value)
+static uint8_t mock_validate(void *ctx, uint16_t address, uint16_t value)
 {
   (void)ctx;
   if (address >= MOCK_REG_COUNT)
@@ -59,6 +59,12 @@ static uint8_t mock_write(void *ctx, uint16_t address, uint16_t value)
   {
     return MODBUS_EXC_ILLEGAL_VALUE;
   }
+  return 0U;
+}
+
+static uint8_t mock_write(void *ctx, uint16_t address, uint16_t value)
+{
+  (void)ctx;
   mock_regs[address] = value;
   mock_last_write_addr = address;
   return 0U;
@@ -82,6 +88,7 @@ int main(void)
   ModbusInterface iface;
   iface.node_address = 0x05U;
   iface.read_register = mock_read;
+  iface.validate_write = mock_validate;
   iface.write_register = mock_write;
   iface.commit_write = mock_commit;
   iface.ctx = NULL;
@@ -187,10 +194,11 @@ int main(void)
     mock_commits = 0;
     mock_regs[0] = 0x1111U;
     uint8_t req[13] = {0x05, 0x10, 0x00, 0x00, 0x00, 0x02, 0x04,
-                       0xDE, 0xAD, 0x00, 0x08};
+                       0x00, 0x08, 0xDE, 0xAD};
     append_crc(req, 11U);
     rlen = Modbus_ProcessFrame(&iface, req, sizeof(req), resp, sizeof(resp));
     expect_u32("write multi fail exc", resp[1], 0x90U);
+    expect_u32("first register preserved", mock_regs[0], 0x1111U);
     expect_u32("write multi no commit", (uint32_t)mock_commits, 0U);
     (void)rlen;
   }

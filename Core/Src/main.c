@@ -62,6 +62,7 @@ SPI_HandleTypeDef hspi1;
 UART_HandleTypeDef huart1;
 /* USER CODE BEGIN PV */
 TIM_HandleTypeDef htim16;
+static uint32_t g_last_di_poll_ms = 0U;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -73,10 +74,50 @@ static void MX_USART1_UART_Init(void);
 
 /* USER CODE BEGIN PFP */
 static void MX_TIM16_Init(void);
+static void ServiceDigitalInputs(bool clear_interrupt_status);
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
+
+static void ServiceDigitalInputs(bool clear_interrupt_status)
+{
+  uint32_t tic_inputs = 0U;
+
+  if (!Tic_IsConfigured())
+  {
+    return;
+  }
+
+  if (clear_interrupt_status)
+  {
+    uint32_t tic_status = 0U;
+    (void)Tic_ReadInterruptStatus(&tic_status);
+  }
+
+  if (Tic_ReadInputs(&tic_inputs) == TIC_OK)
+  {
+    uint32_t now = HAL_GetTick();
+    if (DiService_IsValid())
+    {
+      (void)DiService_Update(tic_inputs, now);
+    }
+    else
+    {
+      /* Recovered after a fault: re-baseline before resuming events. */
+      DiService_ApplySnapshot(tic_inputs, now);
+    }
+  }
+  else
+  {
+    DiService_SetInvalid();
+  }
+
+  if (clear_interrupt_status)
+  {
+    Tic_ClearEvent();
+  }
+}
 
 /* USER CODE END 0 */
 
@@ -170,6 +211,7 @@ int main(void)
     if (Tic_ReadInputs(&tic_inputs) == TIC_OK)
     {
       DiService_ApplySnapshot(tic_inputs, HAL_GetTick());
+      g_last_di_poll_ms = HAL_GetTick();
     }
     else
     {
@@ -232,34 +274,27 @@ int main(void)
     }
 
     /*
-     * Service a TIC input-change interrupt in the main context (never in the
-     * ISR). Reading INT_STAT clears it and releases INT_N on the CS rising
-     * edge; the fresh input snapshot is folded into the DI service, which owns
-     * the debounced state, change bitmap and event journal (PR8). TIC errors
-     * mark the inputs untrusted but must not stall the power-path state machine.
+     * Keep the DI model live in the main context (never in the ISR). INT_N
+     * events still get immediate service and INT_STAT clearing; a bounded
+     * fallback poll also refreshes the snapshot if an EXTI edge is missed or
+     * INT_N was already asserted before the NVIC saw a falling edge. The DI
+     * service owns the debounced state, change bitmap and event journal (PR8).
+     * TIC errors mark inputs untrusted but must not stall the power path.
      */
-    if (Tic_IsConfigured() && Tic_HasEvent())
+    if (Tic_IsConfigured())
     {
-      uint32_t tic_status = 0U;
-      uint32_t tic_inputs = 0U;
-      (void)Tic_ReadInterruptStatus(&tic_status);
-      if (Tic_ReadInputs(&tic_inputs) == TIC_OK)
+      uint32_t now = HAL_GetTick();
+      bool event_pending = Tic_HasEvent();
+      bool int_asserted =
+          (HAL_GPIO_ReadPin(TIC12400_INT_N_GPIO_Port, TIC12400_INT_N_Pin) == GPIO_PIN_RESET);
+      bool poll_due =
+          ((uint32_t)(now - g_last_di_poll_ms) >= DI_POLL_INTERVAL_MS);
+
+      if (event_pending || int_asserted || poll_due)
       {
-        if (DiService_IsValid())
-        {
-          (void)DiService_Update(tic_inputs, HAL_GetTick());
-        }
-        else
-        {
-          /* Recovered after a fault: re-baseline before resuming events. */
-          DiService_ApplySnapshot(tic_inputs, HAL_GetTick());
-        }
+        ServiceDigitalInputs(event_pending || int_asserted);
+        g_last_di_poll_ms = now;
       }
-      else
-      {
-        DiService_SetInvalid();
-      }
-      Tic_ClearEvent();
     }
 
     if (TestButton_GetPressedEvent())

@@ -126,6 +126,12 @@ void Config_Init(void)
     config_valid = false;
   }
 
+  if (working.baud_code != CONFIG_BAUD_CODE_115200)
+  {
+    working.baud_code = CONFIG_BAUD_CODE_115200;
+    config_dirty = true;
+  }
+
   /* Defensive clamp: a stored ceiling can never exceed the compile-time hard
    * limit, even if magic/CRC happened to validate against a stale build
    * with a larger MODBUS_MAX_PULSE_MS (AGENTS.md §17). */
@@ -275,7 +281,7 @@ uint16_t Config_GetChanDiMap(uint8_t physical_channel)
 
 bool Config_SetBaudCode(uint16_t baud_code)
 {
-  if (baud_code > CONFIG_BAUD_CODE_115200)
+  if (baud_code != CONFIG_BAUD_CODE_115200)
   {
     return false;
   }

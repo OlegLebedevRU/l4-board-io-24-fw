@@ -452,6 +452,16 @@ uint16_t Diagnostics_GetMaxTestMs(void)
   return DIAG_T_TEST_MAX_MS;
 }
 
+uint32_t Diagnostics_GetTestedMask(void)
+{
+  uint32_t mask = 0U;
+  for (unsigned i = 0; i < CHANNEL_PHYSICAL_MAX; i++)
+  {
+    if (per_channel_tested[i]) { mask |= 1UL << i; }
+  }
+  return mask;
+}
+
 uint32_t Diagnostics_GetLockPresentMask(void)
 {
   uint32_t mask = 0U;

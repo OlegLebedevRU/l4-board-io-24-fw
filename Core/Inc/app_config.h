@@ -19,8 +19,8 @@
  */
 #define MODBUS_DEVICE_ID           (0x4C34U)  /* "L4" */
 #define MODBUS_HW_VERSION          (0x0100U)  /* major<<8 | minor -> 1.0 */
-#define MODBUS_FW_VERSION          (0x0100U)  /* FW 1.0 */
-#define MODBUS_PROTOCOL_VERSION    (0x0100U)  /* protocol 1.0 */
+#define MODBUS_FW_VERSION          (0x0102U)  /* FW 1.2 */
+#define MODBUS_PROTOCOL_VERSION    (0x0101U)  /* protocol 1.1 */
 /*
  * bit0=double pulse (not yet), bit1=DI events, bit2=current sense.
  *
@@ -167,6 +167,12 @@
 #define CONFIG_DI_DEBOUNCE_MIN_MS         (1U)
 #define CONFIG_DI_DEBOUNCE_MAX_MS         (50U)
 #define CONFIG_DI_DEBOUNCE_DEFAULT_MS     (10U)
+/*
+ * Runtime TIC input refresh cadence. INT_N events still trigger an immediate
+ * read, but this bounded fallback keeps Modbus DI_STATE registers live if an
+ * EXTI edge is missed or INT_N is already asserted before interrupts are armed.
+ */
+#define DI_POLL_INTERVAL_MS               (10U)
 #define CONFIG_DI_VERIFY_WINDOW_MAX_MS    (5000U)
 #define CONFIG_DI_VERIFY_WINDOW_DEFAULT_MS (500U)
 #define CONFIG_DI_MISSING_STREAK_DEFAULT  (5U)

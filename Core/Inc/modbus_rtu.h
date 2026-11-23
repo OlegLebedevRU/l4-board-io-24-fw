@@ -37,6 +37,9 @@ typedef struct ModbusInterface
   /* Read one 16-bit register. Return false for an unimplemented address. */
   bool (*read_register)(void *ctx, uint16_t address, uint16_t *value);
 
+  /* Pure preflight. Success guarantees write_register accepts this pair. */
+  uint8_t (*validate_write)(void *ctx, uint16_t address, uint16_t value);
+
   /* Stage one 16-bit register write. Return a Modbus exception code (0 = ok). */
   uint8_t (*write_register)(void *ctx, uint16_t address, uint16_t value);
 

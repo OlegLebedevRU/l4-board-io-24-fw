@@ -5,7 +5,7 @@
 #include <stdint.h>
 
 /*
- * Binds the minimal Modbus RTU register map (plan Этап 14 / PR10) to the board
+ * Binds the minimal Modbus RTU register map (plan Р­С‚Р°Рї 14 / PR10) to the board
  * subsystems: channel pulse state machine, DI service, DIP address, reset
  * reason and fault flags. Command registers are validated here and translated
  * into channel-service requests; the parser never touches power GPIO directly.
@@ -19,6 +19,7 @@
 #define MODBUS_RESULT_BUSY          (1U)
 #define MODBUS_RESULT_BAD_CHANNEL   (2U)
 #define MODBUS_RESULT_FAULT         (3U)
+#define MODBUS_RESULT_SEQ_CONFLICT  (5U)
 #define MODBUS_RESULT_OVER_MAX      (4U)
 
 /* Initialise the register model. node_address is the latched DIP address. */

@@ -8,6 +8,7 @@
 #include "di_service.h"
 #include "dip_address.h"
 #include "modbus_rtu.h"
+#include "local_test.h"
 #include "reset_reason.h"
 #include "rs485_transport.h"
 
@@ -83,8 +84,8 @@
 #define REG_DIAG_T_TEST_MAX_MS        (0x0327U)
 
 /*
- * Aggregated per-channel lock/solenoid presence map (plan Этап 16 ext,
- * request "диагностика наличия подключенного замка"). Populated from the
+ * Aggregated per-channel lock/solenoid presence map (plan Р­С‚Р°Рї 16 ext,
+ * request "РґРёР°РіРЅРѕСЃС‚РёРєР° РЅР°Р»РёС‡РёСЏ РїРѕРґРєР»СЋС‡РµРЅРЅРѕРіРѕ Р·Р°РјРєР°"). Populated from the
  * per-channel results of the most recent diagnostic test/sweep/calibration
  * on each channel (channel_diagnostics.c RecordChannelResult()); a channel
  * never tested since boot reads 0 in both masks. Bit N-1 = physical channel
@@ -95,12 +96,30 @@
 #define REG_DIAG_LOCK_FAULT_LO        (0x032AU)
 #define REG_DIAG_LOCK_FAULT_HI        (0x032BU)
 
+#define REG_OPEN_SEQ                   (0x0130U)
+#define REG_OPEN_CHANNEL               (0x0131U)
+#define REG_OPEN_STATE                 (0x0132U)
+#define REG_OPEN_RESULT                (0x0133U)
+#define REG_TESTED_LO                  (0x032CU)
+#define REG_TESTED_HI                  (0x032DU)
+#define REG_TEST_CHANNEL               (0x032EU)
+#define REG_TEST_MS                    (0x032FU)
+#define REG_TEST_SEQ                   (0x0330U)
+#define REG_TEST_RECEIPT_CHANNEL       (0x0331U)
+#define REG_TEST_STATE                 (0x0332U)
+#define REG_TEST_STATUS                (0x0333U)
+#define REG_TEST_CURRENT               (0x0334U)
+#define REG_TEST_BASELINE              (0x0335U)
+#define REG_TEST_FLAGS                 (0x0336U)
+#define REG_TEST_SUBMIT_RESULT         (0x0337U)
+#define REG_CONFIG_RESULT              (0x0407U)
+
 /* DIAG_CMD_OPTIONS bits (protocol 0x0322). */
 #define DIAG_OPT_START      (1U << 0)
 #define DIAG_OPT_SWEEP_ALL  (1U << 1)
 #define DIAG_OPT_CALIBRATE  (1U << 2)
 
-/* Configuration and service registers (plan Этап 17 / PR13). */
+/* Configuration and service registers (plan Р­С‚Р°Рї 17 / PR13). */
 #define REG_SERIAL_BAUD_CODE     (0x0400U)
 #define REG_MODBUS_PARITY_MODE   (0x0401U)
 #define REG_NODE_OPTIONS         (0x0402U)
@@ -134,6 +153,10 @@
  * forever with no observable cause. */
 #define STATUS_DI_FAULT        (1U << 6)
 
+enum ReceiptState {
+  RECEIPT_EMPTY, RECEIPT_RUNNING, RECEIPT_COMPLETE, RECEIPT_CANCELLED, RECEIPT_FAILED
+};
+
 typedef struct
 {
   uint8_t  node_address;
@@ -159,14 +182,21 @@ typedef struct
   uint16_t last_accepted_seq;
   bool     seq_valid;
 
+  uint16_t open_channel, open_duration, open_options, open_result, open_state;
+  uint16_t diag_seq, diag_duration, diag_owner_channel, diag_state;
+  uint16_t diag_status, diag_ma, diag_baseline, diag_flags;
+  uint16_t requested_diag_seq;
+  bool diag_seq_valid, diag_submit;
+  uint16_t diag_submit_result, config_result;
+
   uint16_t watchdog_reset_count;
 
-  /* Diagnostic command block (holding registers), plan Этап 16 / PR12. */
+  /* Diagnostic command block (holding registers), plan Р­С‚Р°Рї 16 / PR12. */
   uint16_t diag_channel;
   uint16_t diag_t_test_ms;
   uint16_t diag_options;
 
-  /* Config/service key registers (holding registers), plan Этап 17 / PR13.
+  /* Config/service key registers (holding registers), plan Р­С‚Р°Рї 17 / PR13.
    * Staged here and acted on once in ModbusDevice_CommitWrite(). */
   uint16_t save_config_key;
   uint16_t reset_key;
@@ -190,7 +220,7 @@ static uint16_t ModbusDevice_StatusFlags(void)
   {
     flags |= (STATUS_MASTER_SW_ON | STATUS_PULSE_ACTIVE);
   }
-  else if (state == CHANNEL_STATE_BREAK_BEFORE_MAKE)
+  else if (state == CHANNEL_STATE_BREAK_BEFORE_MAKE || state == CHANNEL_STATE_DIAG_SETTLE)
   {
     flags |= STATUS_PULSE_ACTIVE;
   }
@@ -212,8 +242,8 @@ static uint16_t ModbusDevice_StatusFlags(void)
 }
 
 /*
- * LAST_PULSE_I_MINMAX_MA packing (protocol doc: "I_min/I_max в одном
- * регистре", exact packing left implementation-defined): high byte =
+ * LAST_PULSE_I_MINMAX_MA packing (protocol doc: "I_min/I_max РІ РѕРґРЅРѕРј
+ * СЂРµРіРёСЃС‚СЂРµ", exact packing left implementation-defined): high byte =
  * I_min/10 mA, low byte = I_max/10 mA, each clamped to 0xFF (2550 mA).
  */
 static uint16_t ModbusDevice_PackMinMax(uint16_t min_ma, uint16_t max_ma)
@@ -266,6 +296,21 @@ static bool ModbusDevice_ReadRegister(void *ctx, uint16_t address,
     case REG_LAST_ERROR:       *value = g_dev.last_error; return true;
     case REG_RESERVED_000F:    *value = (uint16_t)Tic_GetConfigFailStage(); return true;
 
+    case REG_OPEN_SEQ: *value = g_dev.last_accepted_seq; return true;
+    case REG_OPEN_CHANNEL: *value = g_dev.open_channel; return true;
+    case REG_OPEN_STATE: *value = g_dev.open_state; return true;
+    case REG_OPEN_RESULT: *value = g_dev.open_result; return true;
+    case REG_TESTED_LO: *value = (uint16_t)Diagnostics_GetTestedMask(); return true;
+    case REG_TESTED_HI: *value = (uint16_t)(Diagnostics_GetTestedMask() >> 16); return true;
+    case REG_TEST_SEQ: *value = g_dev.diag_seq; return true;
+    case REG_TEST_RECEIPT_CHANNEL: *value = g_dev.diag_owner_channel; return true;
+    case REG_TEST_STATE: *value = g_dev.diag_state; return true;
+    case REG_TEST_STATUS: *value = g_dev.diag_status; return true;
+    case REG_TEST_CURRENT: *value = g_dev.diag_ma; return true;
+    case REG_TEST_BASELINE: *value = g_dev.diag_baseline; return true;
+    case REG_TEST_FLAGS: *value = g_dev.diag_flags; return true;
+    case REG_TEST_SUBMIT_RESULT: *value = g_dev.diag_submit_result; return true;
+    case REG_CONFIG_RESULT: *value = g_dev.config_result; return true;
     case REG_CMD_CHANNEL:      *value = g_dev.cmd_channel; return true;
     case REG_CMD_PULSE_MS:     *value = g_dev.cmd_pulse_ms; return true;
     case REG_CMD_PULSE2_MS:    *value = g_dev.cmd_pulse2_ms; return true;
@@ -343,7 +388,9 @@ static bool ModbusDevice_ReadRegister(void *ctx, uint16_t address,
       *value = ResetReason_Get();
       return true;
 
+    case REG_TEST_CHANNEL:
     case REG_DIAG_CMD_CHANNEL:   *value = g_dev.diag_channel; return true;
+    case REG_TEST_MS:
     case REG_DIAG_CMD_T_TEST_MS: *value = g_dev.diag_t_test_ms; return true;
     case REG_DIAG_CMD_OPTIONS:   *value = g_dev.diag_options; return true;
     case REG_DIAG_RESULT_STATUS:
@@ -393,6 +440,38 @@ static bool ModbusDevice_ReadRegister(void *ctx, uint16_t address,
   }
 }
 
+static uint8_t ModbusDevice_ValidateWrite(void *ctx, uint16_t address, uint16_t value)
+{
+  (void)ctx;
+  bool valid;
+  if (address >= REG_CHAN_DI_MAP_BASE && address < REG_CHAN_DI_MAP_BASE + MODBUS_CHANNEL_COUNT)
+  {
+    valid = value <= MODBUS_DI_COUNT;
+  }
+  else
+  {
+    switch (address)
+    {
+      case REG_TEST_CHANNEL:
+      case REG_DIAG_CMD_CHANNEL: valid = value <= MODBUS_CHANNEL_COUNT; break;
+      case REG_CMD_OPTIONS: valid = (value & ~7U) == 0U; break;
+      case REG_DIAG_CMD_OPTIONS: valid = (value & ~7U) == 0U; break;
+      case REG_DEFAULT_PULSE_MS: valid = value >= MODBUS_MIN_PULSE_MS && value <= MODBUS_MAX_PULSE_MS; break;
+      case REG_MAX_PULSE_MS: valid = value >= MODBUS_MIN_PULSE_MS; break;
+      case REG_SERIAL_BAUD_CODE: valid = value == CONFIG_BAUD_CODE_115200; break;
+      case REG_MODBUS_PARITY_MODE: valid = value == 0; break;
+      case REG_DI_VERIFY_WINDOW_MS: valid = value <= CONFIG_DI_VERIFY_WINDOW_MAX_MS; break;
+      case REG_CMD_CHANNEL: case REG_CMD_PULSE_MS: case REG_CMD_PULSE2_MS:
+      case REG_CMD_GAP_MS: case REG_CMD_SEQ: case REG_TEST_MS: case REG_DIAG_CMD_T_TEST_MS:
+      case REG_NODE_OPTIONS: case REG_SAVE_CONFIG_KEY: case REG_RESET_KEY:
+      case REG_FACTORY_DEFAULT_KEY: case REG_DI_MISSING_STREAK_MAX:
+      case REG_DI_MISSING_TOTAL_MAX: case REG_TEST_SEQ: return 0U;
+      default: return MODBUS_EXC_ILLEGAL_ADDRESS;
+    }
+  }
+  return valid ? 0U : MODBUS_EXC_ILLEGAL_VALUE;
+}
+
 static uint8_t ModbusDevice_WriteRegister(void *ctx, uint16_t address,
                                           uint16_t value)
 {
@@ -412,6 +491,11 @@ static uint8_t ModbusDevice_WriteRegister(void *ctx, uint16_t address,
 
   switch (address)
   {
+    case REG_TEST_SEQ:
+      g_dev.requested_diag_seq = value;
+      g_dev.diag_submit = true;
+      /* Keep the last receipt intact until the new request is accepted. */
+      return 0U;
     case REG_CMD_CHANNEL:
       g_dev.cmd_channel = value;
       return 0U;
@@ -440,7 +524,7 @@ static uint8_t ModbusDevice_WriteRegister(void *ctx, uint16_t address,
       return 0U;
     case REG_MAX_PULSE_MS:
       /* A protocol write can never raise the ceiling above the compile-time
-       * application maximum (AGENTS.md §17). */
+       * application maximum (AGENTS.md В§17). */
       if (value > MODBUS_MAX_PULSE_MS)
       {
         value = MODBUS_MAX_PULSE_MS;
@@ -453,9 +537,11 @@ static uint8_t ModbusDevice_WriteRegister(void *ctx, uint16_t address,
       (void)Config_SetMaxPulseMs(value);
       return 0U;
 
+    case REG_TEST_CHANNEL:
     case REG_DIAG_CMD_CHANNEL:
       g_dev.diag_channel = value;
       return 0U;
+    case REG_TEST_MS:
     case REG_DIAG_CMD_T_TEST_MS:
       /* Clamped inside channel_diagnostics.c; the compile-time ceiling
        * (DIAG_T_TEST_MAX_MS) can never be raised by a protocol write. */
@@ -567,12 +653,14 @@ static void ModbusDevice_CommitWrite(void *ctx)
   /* Abort takes priority and is always honoured (idempotent). */
   if ((options & CMD_OPT_ABORT) != 0U)
   {
+    if (g_dev.diag_state == RECEIPT_RUNNING) { g_dev.diag_state = RECEIPT_CANCELLED; }
+    LocalTest_Cancel();
+    Diagnostics_Cancel();
     Channel_Abort();
     g_dev.cmd_result = MODBUS_RESULT_OK;
     g_dev.last_error = MODBUS_RESULT_OK;
     g_dev.last_pulse_flags |= PULSE_FLAG_ABORTED;
-    g_dev.last_accepted_seq = g_dev.cmd_seq;
-    g_dev.seq_valid = true;
+    if (g_dev.open_state == RECEIPT_RUNNING) { g_dev.open_state = RECEIPT_CANCELLED; }
     g_dev.cmd_options &= (uint16_t)~(CMD_OPT_START | CMD_OPT_ABORT);
   }
   else if ((options & CMD_OPT_START) != 0U)
@@ -580,55 +668,84 @@ static void ModbusDevice_CommitWrite(void *ctx)
     /* Token dedup: a retransmitted identical frame must not re-fire a pulse. */
     if (g_dev.seq_valid && (g_dev.cmd_seq == g_dev.last_accepted_seq))
     {
+      g_dev.cmd_result = (g_dev.open_channel == g_dev.cmd_channel &&
+                          g_dev.open_duration == g_dev.cmd_pulse_ms &&
+                          g_dev.open_options == options) ? g_dev.open_result : MODBUS_RESULT_SEQ_CONFLICT;
+      g_dev.cmd_options &= (uint16_t)~CMD_OPT_START;
+    }
+    else if (g_dev.open_state == RECEIPT_RUNNING || LocalTest_IsBusy() || Diagnostics_IsBusy() || Channel_GetState() != CHANNEL_STATE_SAFE)
+    {
+      g_dev.cmd_result = Channel_HasFault() ? MODBUS_RESULT_FAULT : MODBUS_RESULT_BUSY;
       g_dev.cmd_options &= (uint16_t)~CMD_OPT_START;
     }
     else
     {
       g_dev.last_accepted_seq = g_dev.cmd_seq;
       g_dev.seq_valid = true;
+      g_dev.open_channel = g_dev.cmd_channel;
+      g_dev.open_duration = g_dev.cmd_pulse_ms;
+      g_dev.open_options = options;
       ModbusDevice_StartPulse();
+      g_dev.open_result = g_dev.cmd_result;
+      g_dev.open_state = g_dev.cmd_result == MODBUS_RESULT_OK ? RECEIPT_RUNNING : RECEIPT_FAILED;
       g_dev.cmd_options &= (uint16_t)~CMD_OPT_START;
     }
   }
 
-  /*
-   * Channel power-line diagnostics (plan Этап 16 / PR12). Independent of the
-   * normal pulse command block above: a diagnostic test can be requested in
-   * the same write transaction. Precedence when multiple bits are set:
-   * calibrate > sweep_all > single-channel start (calibration and sweep are
-   * the more deliberate, less frequent operations).
-   */
+  /* Legacy triggers and the sequenced single-channel diagnostic share one scheduler. */
   uint16_t diag_options = g_dev.diag_options;
-  if ((diag_options & DIAG_OPT_CALIBRATE) != 0U)
+  if (g_dev.diag_submit || diag_options != 0U)
   {
-    (void)Diagnostics_StartCalibrate((uint8_t)g_dev.diag_channel, g_dev.diag_t_test_ms);
-  }
-  else if ((diag_options & DIAG_OPT_SWEEP_ALL) != 0U)
-  {
-    (void)Diagnostics_StartSweep(g_dev.diag_t_test_ms);
-  }
-  else if ((diag_options & DIAG_OPT_START) != 0U)
-  {
-    (void)Diagnostics_StartTest((uint8_t)g_dev.diag_channel, g_dev.diag_t_test_ms);
+    bool tracked = g_dev.diag_submit;
+    g_dev.diag_submit = false;
+    uint16_t channel = g_dev.diag_channel;
+    uint16_t duration = g_dev.diag_t_test_ms;
+    if (tracked && g_dev.diag_seq_valid && g_dev.requested_diag_seq == g_dev.diag_seq)
+    {
+      g_dev.diag_submit_result = channel == g_dev.diag_owner_channel &&
+                                 duration == g_dev.diag_duration ? MODBUS_RESULT_OK : MODBUS_RESULT_SEQ_CONFLICT;
+    }
+    else if (((diag_options & DIAG_OPT_SWEEP_ALL) == 0U || (diag_options & DIAG_OPT_CALIBRATE) != 0U) && channel == 0U)
+    {
+      g_dev.diag_submit_result = MODBUS_RESULT_BAD_CHANNEL;
+    }
+    else if (LocalTest_IsBusy() || Diagnostics_IsBusy() || Channel_GetState() != CHANNEL_STATE_SAFE)
+    {
+      g_dev.diag_submit_result = Channel_HasFault() ? MODBUS_RESULT_FAULT : MODBUS_RESULT_BUSY;
+    }
+    else
+    {
+      bool accepted;
+      if (diag_options & DIAG_OPT_CALIBRATE) { accepted = Diagnostics_StartCalibrate((uint8_t)channel, duration); }
+      else if (diag_options & DIAG_OPT_SWEEP_ALL) { accepted = Diagnostics_StartSweep(duration); }
+      else { accepted = Diagnostics_StartTest((uint8_t)channel, duration); }
+      g_dev.diag_submit_result = accepted ? MODBUS_RESULT_OK : MODBUS_RESULT_FAULT;
+      if (tracked && accepted)
+      {
+        g_dev.diag_seq_valid = true;
+        g_dev.diag_seq = g_dev.requested_diag_seq;
+        g_dev.diag_owner_channel = channel;
+        g_dev.diag_duration = duration;
+        g_dev.diag_state = RECEIPT_RUNNING;
+        g_dev.diag_status = g_dev.diag_ma = g_dev.diag_baseline = g_dev.diag_flags = 0U;
+      }
+    }
   }
   g_dev.diag_options &= (uint16_t)~(DIAG_OPT_START | DIAG_OPT_SWEEP_ALL | DIAG_OPT_CALIBRATE);
 
   /*
-   * Configuration/service key registers (plan Этап 17 / PR13). Save and
+   * Configuration/service key registers (plan Р­С‚Р°Рї 17 / PR13). Save and
    * factory-reset are processed here (in the same order they were written);
    * the soft reset key is handled last since it never returns.
    */
   if (g_dev.save_config_key == CONFIG_SAVE_KEY)
   {
-    (void)Config_Save(); /* refuses silently while a pulse is in progress or
-                          * the rate limit has not elapsed; not observable
-                          * over a dedicated register per the current
-                          * protocol - CONFIG_CRC reflects the outcome. */
+    g_dev.config_result = Config_Save() ? 1U : 2U;
     g_dev.save_config_key = 0U;
   }
   if (g_dev.factory_default_key == CONFIG_FACTORY_DEFAULT_KEY)
   {
-    (void)Config_FactoryReset();
+    g_dev.config_result = Config_FactoryReset() ? 1U : 2U;
     g_dev.factory_default_key = 0U;
     /* Re-seed the live pulse-duration defaults from the freshly-reset config. */
     g_dev.default_pulse_ms = Config_GetDefaultPulseMs();
@@ -637,7 +754,7 @@ static void ModbusDevice_CommitWrite(void *ctx)
   if (g_dev.reset_key == CONFIG_RESET_KEY)
   {
     g_dev.reset_key = 0U;
-    /* Unconditional safe-state before a software reset (AGENTS.md §4/§13),
+    /* Unconditional safe-state before a software reset (AGENTS.md В§4/В§13),
      * independent of whatever state the channel service is currently in. */
     Outputs_EmergencyOff();
     HAL_NVIC_SystemReset(); /* never returns */
@@ -653,7 +770,7 @@ void ModbusDevice_Init(uint8_t node_address)
 
   g_dev.node_address = node_address;
   /* Seed the live pulse-duration defaults/ceiling from the configuration
-   * record (plan Этап 17 / PR13); Config_Get*() always returns a safe value
+   * record (plan Р­С‚Р°Рї 17 / PR13); Config_Get*() always returns a safe value
    * even when no validated record was found (Config_IsValid() == false). */
   g_dev.default_pulse_ms = Config_GetDefaultPulseMs();
   g_dev.max_pulse_ms = Config_GetMaxPulseMs();
@@ -671,6 +788,7 @@ void ModbusDevice_Init(uint8_t node_address)
 
   g_iface.node_address = node_address;
   g_iface.read_register = ModbusDevice_ReadRegister;
+  g_iface.validate_write = ModbusDevice_ValidateWrite;
   g_iface.write_register = ModbusDevice_WriteRegister;
   g_iface.commit_write = ModbusDevice_CommitWrite;
   g_iface.ctx = NULL;
@@ -687,8 +805,27 @@ void ModbusDevice_Poll(void)
     return;
   }
 
+  if (g_dev.diag_state == RECEIPT_RUNNING && !Diagnostics_IsBusy())
+  {
+    g_dev.diag_status = Diagnostics_GetLastStatus();
+    g_dev.diag_ma = Diagnostics_GetLastMeasuredMa();
+    g_dev.diag_baseline = Diagnostics_GetLastBaselineMa();
+    g_dev.diag_flags = Diagnostics_GetLastFlags();
+    g_dev.diag_state = RECEIPT_COMPLETE;
+  }
+  if (g_dev.open_state == RECEIPT_RUNNING)
+  {
+    if (Channel_HasFault()) { g_dev.open_state = RECEIPT_FAILED; g_dev.last_pulse_flags |= PULSE_FLAG_FAULT; }
+    else if (Channel_GetState() == CHANNEL_STATE_SAFE)
+    {
+      CurrentSensePulseStats stats;
+      Channel_GetLastPulseCurrentStats(&stats);
+      g_dev.open_state = stats.saturated ? RECEIPT_FAILED : RECEIPT_COMPLETE;
+      if (stats.saturated) { g_dev.last_pulse_flags |= PULSE_FLAG_FAULT; }
+    }
+  }
   /* Keep ACTIVE_CHANNEL consistent with the live state machine. */
-  if (Channel_GetState() == CHANNEL_STATE_SAFE)
+  if (Channel_GetState() == CHANNEL_STATE_SAFE || Channel_HasFault())
   {
     g_dev.active_channel = 0U;
   }

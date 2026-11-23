@@ -96,7 +96,11 @@ static uint16_t Modbus_HandleWriteSingle(const ModbusInterface *iface,
   uint16_t address = Modbus_Read16(&req[2]);
   uint16_t value = Modbus_Read16(&req[4]);
 
-  uint8_t exception = iface->write_register(iface->ctx, address, value);
+  uint8_t exception = iface->validate_write(iface->ctx, address, value);
+  if (exception == 0U)
+  {
+    exception = iface->write_register(iface->ctx, address, value);
+  }
   if (exception != 0U)
   {
     return Modbus_BuildException(resp, iface->node_address, function, exception);
@@ -138,12 +142,12 @@ static uint16_t Modbus_HandleWriteMultiple(const ModbusInterface *iface,
                                  MODBUS_EXC_ILLEGAL_VALUE);
   }
 
-  /* Stage every register; abort the whole transaction on the first failure so a
+  /* Validate every register; abort the whole transaction on the first failure so a
    * partially-applied command can never trigger a power action. */
   for (uint16_t i = 0U; i < count; i++)
   {
     uint16_t value = Modbus_Read16(&req[7U + (i * 2U)]);
-    uint8_t exception = iface->write_register(iface->ctx,
+    uint8_t exception = iface->validate_write(iface->ctx,
                                               (uint16_t)(start + i), value);
     if (exception != 0U)
     {
@@ -152,6 +156,11 @@ static uint16_t Modbus_HandleWriteMultiple(const ModbusInterface *iface,
     }
   }
 
+  for (uint16_t i = 0U; i < count; i++)
+  {
+    (void)iface->write_register(iface->ctx, (uint16_t)(start + i),
+                                Modbus_Read16(&req[7U + i * 2U]));
+  }
   if (iface->commit_write != NULL)
   {
     iface->commit_write(iface->ctx);
@@ -169,7 +178,7 @@ uint16_t Modbus_ProcessFrame(const ModbusInterface *iface,
                              uint8_t *resp, uint16_t resp_capacity)
 {
   if ((iface == NULL) || (iface->read_register == NULL) ||
-      (iface->write_register == NULL) || (req == NULL) || (resp == NULL) ||
+      (iface->validate_write == NULL) || (iface->write_register == NULL) || (req == NULL) || (resp == NULL) ||
       (resp_capacity < 256U) || (req_len < MODBUS_MIN_FRAME_LEN))
   {
     return 0U;

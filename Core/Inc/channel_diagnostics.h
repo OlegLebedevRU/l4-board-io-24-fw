@@ -99,6 +99,7 @@ uint16_t Diagnostics_GetMaxTestMs(void);
  * is true, so these masks are meaningful: saturated/fault-level SNS should
  * classify as DIAG_STATUS_OVERCURRENT and appear in FaultMask.
  */
+uint32_t Diagnostics_GetTestedMask(void);
 uint32_t Diagnostics_GetLockPresentMask(void);
 uint32_t Diagnostics_GetLockFaultMask(void);
 
